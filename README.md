@@ -7,20 +7,7 @@
 </p>
 
 <p align="center">
-  A macOS Tahoe–style <b>menu bar + Dock</b> for Hyprland, built on <a href="https://quickshell.org">Quickshell</a>,<br>
-  with a real-time <b>Liquid Glass</b> refraction shader, and a lock screen, <b>MacLock</b>.
-</p>
-
-<p align="center">
   <img width="128" height="128" alt="macshell-logo" src="https://github.com/user-attachments/assets/bc67b3fa-33a6-4326-9752-f0d271d0ed22" />
-</p>
-
-<h1 align="center">Showcase</h1>
-
-<p align="center">
-  <img width="854" alt="MacShell quick showcase" src="https://github.com/user-attachments/assets/b75da31c-73a3-4830-af70-2e0b74f85bf0" />
-  <br>
-  <sub>Quick showcase (OLD)</sub>
 </p>
 
 <p align="center">
@@ -101,7 +88,13 @@ this repository.
 
 ## Screenshots
 
+These pictures are from the original MacShell.
+
 ### MacShell
+
+<p align="center">
+  <img width="854" alt="MacShell quick showcase" src="https://github.com/user-attachments/assets/b75da31c-73a3-4830-af70-2e0b74f85bf0" />
+</p>
 
 **The whole desktop:** widgets, the menu bar on top and the Dock at the bottom.
 
@@ -139,7 +132,6 @@ this repository.
       <img width="100%" alt="MacLock lock screen with the media player" src="https://github.com/user-attachments/assets/0d15dc6f-8def-47dc-8e42-fa2959e7e5eb" />
       <br>
       <sub>Lock screen media player</sub>
-          <td align="center" width="50%">
     </td>
   </tr>
 </table>
@@ -147,7 +139,7 @@ this repository.
 ## Files
 
 ```
-MacShell/               (this repository)
+MacShell-Plus/          (this repository)
 ├── install.sh          installer / updater
 ├── README.md
 ├── tools/              helper commands  ->  ~/.local/bin
@@ -185,7 +177,7 @@ The two are installed as **separate** Quickshell configs (neither lives inside t
 | `Glass.qml`, `Glyph.qml`, `MorphGlyph.qml`, `MorphText.qml`, `ClockGlyph.qml`, `ContourGlow.qml` and the `*.frag` / `*.qsb` shaders | Visuals. |
 | `hyprland.lua` | Snippet with the keybind (copy it into your config). |
 
-and more files...
+and more.
 
 ## Requirements
 
@@ -250,7 +242,7 @@ This shell **replaces** your bar, dock and notification daemon. Stop anything th
 1. Install the requirements above. On Arch, for example:
    ```sh
     sudo pacman -Syu
-    
+
     sudo pacman -S --needed \
       hyprland quickshell hyprlock awww \
       qt6-base qt6-declarative qt6-wayland qt6-shadertools qt6-svg \
@@ -273,19 +265,19 @@ This shell **replaces** your bar, dock and notification daemon. Stop anything th
    `bash install.sh --deps-only` does just this step.
    Hyprland 0.55+ with a Lua config may need a newer package than your distro ships, so check `hyprctl version`.
    Debian/Ubuntu have no `quickshell` / `hyprland` packages: build those from source.
-2. Run the installer a clone:
+2. Run the installer from a clone:
    ```sh
    git clone https://github.com/MelodiKnight/MacShell-Plus
    cd MacShell-Plus
    bash install.sh
    ```
-   then choose 6 (For GUI installer, recommended)
-   
-   The installer will create a new .lua file in your /.config/hypr/ that have keybinds and auto start, so you don't need to to manually bind MacShell.
-   
+   Then choose 6 for the graphical installer (recommended).
+
+   The installer creates `~/.config/hypr/macshell.lua` with the keybinds and autostart, so you don't need to bind anything by hand.
+
    It installs **MacShell** to `~/.config/quickshell/MacShell` and **MacLock** to `~/.config/quickshell/MacLock`,
-   and adds the autostart and keybinds to your Hyprland config: a .lua file called `macshell.lua` which is located here `/.config/hypr/` (Hyprland 0.55+),
-   when there is no Lua config. The block runs `~/.local/bin/macshell-start`, which waits for
+   and loads `macshell.lua` from your `hyprland.lua` (Hyprland 0.55+). With only a classic `hyprland.conf`, it adds just the
+   autostart line there. The block runs `~/.local/bin/macshell-start`, which waits for
    the compositor, never starts a second copy and restarts the shell if it crashes. Remove the block between the
    `MacShell (added by install.sh)` markers to undo it. Your settings are never touched, and the previous
    install is backed up first (last 3 kept in `~/.local/share/macshell/backups/`).
@@ -294,13 +286,13 @@ This shell **replaces** your bar, dock and notification daemon. Stop anything th
    no uncommitted changes) it downloads and installs that one automatically.
 
    Don't reach the install folders through a symlink; Quickshell ≥ 0.3 derives its state folders from the link path.
-4. Try it:
+3. Try it:
    ```sh
    qs -c MacShell
    ```
    On first run with the Liquid Glass style, `liquidglass.frag` is compiled with `qsb` and cached in
    `~/.config/macdock/liquidglass.frag.qsb`. Watch for `[macbar-glass] state: ready` in the log.
-5. Add the Hyprland config below, then autostart it.
+4. Used `--no-autostart`? Then add the Hyprland config below yourself.
 
 ### Installer options
 
@@ -327,24 +319,28 @@ Environment: `MACSHELL_REPO`, `MACSHELL_BRANCH`, `MACSHELL_CHANNEL`, `MACSHELL_D
 
 ## Updating
 
-The Best way to make sure you have the latest update Is to delete the MacShell folder in /home/ (needed) and run this again :
+Run `macshell-install` and choose **Install shell**. It downloads the newest version from this repository.
 
-   ```sh
-   git clone https://github.com/MelodiKnight/MacShell-Plus
-   cd MacShell-Plus
-   bash install.sh
-   ```
-Then Choose install
+Or update your clone and run the installer from there:
+
+```sh
+cd MacShell-Plus
+git pull
+bash install.sh
+```
+
+The menu:
 
 ```
 MacShell (installed: x.x.x)
 
-  1) Install shell (Best for install and updating)
-  2) Check for updates (Only checks for updates)
+  1) Install shell
+  2) Check for updates
   3) Uninstall shell
   4) Bind help
   5) Check this setup (doctor)
-  6) Graphical Installer "Choose it for better updating/installing"
+  6) Graphical installer
+  7) Login screen (set up / remove)
   q) Quit
 ```
 
@@ -352,8 +348,9 @@ MacShell (installed: x.x.x)
 - **Check for updates** compares your version with GitHub and, if there is a newer one, asks whether to install it (y/n).
 - **Uninstall shell** removes MacShell and MacLock (your settings are kept).
 - **Bind help** opens the Hyprland keybind section of this README in your browser.
-- **Check this setup** checks your current setup, looks for issues and solves it.
-- **Graphical Installer** runs the Graphical Installer "GUI" absolutely recommended
+- **Check this setup** checks your current setup, looks for problems and explains how to fix them.
+- **Graphical Installer** opens the graphical installer (recommended).
+- **Login screen** sets up MacLock's look as your login screen, or removes it again.
 
 The other tools are still available as options: `--doctor`, `--low-power`, `--deps-only` (see `--help`).
 
