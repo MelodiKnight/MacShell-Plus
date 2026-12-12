@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img width="128" height="128" alt="macshell-logo" src="https://github.com/user-attachments/assets/bc67b3fa-33a6-4326-9752-f0d271d0ed22" />
+  <img width="128" height="128" alt="MacShell Plus logo: a banana" src="MacShell/assets/macshell-plus-logo.svg" />
 </p>
 
 <p align="center">
@@ -217,7 +217,7 @@ The two are installed as **separate** Quickshell configs (neither lives inside t
 | `liquidglass.frag` (+ `contourglow`, `tintcard`, `dust`, `burn`, `fade`) | Shaders. Prebuilt `.frag.qsb` files ship next to them; `liquidglass.frag` is recompiled with `qsb` on first run. |
 | `EmojiData.js` | Emoji fallback data for Spotlight (from [gemoji](https://github.com/github/gemoji), MIT). |
 | `macshell-update` | Update tool (installed to `~/.local/bin`, see [Updating](#updating)). The installer also writes `macshell-start`, the script the Hyprland autostart runs. |
-| `macshell-mark-black.svg`, `macshell-mark-white.svg` | The MacShell mark for the menu bar. Settings also offers the Arch logo or an image of your own. |
+| `banana-mark-black.svg`, `banana-mark-white.svg` | The banana for the menu bar, chosen in Settings → Menu Bar logo. Settings also offers the Arch logo or an image of your own. |
 | `assets/` | Icons and the credits pictures. |
 
 **MacLock**

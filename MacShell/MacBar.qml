@@ -1,7 +1,7 @@
 // macbar — a macOS Tahoe style menu bar for Hyprland, built on Quickshell.
 //
 // Part of the combined macbar + macdock shell (see shell.qml). Keep this file, MacDock.qml, shell.qml,
-// liquidglass.frag and macshell-mark-*.svg together in ~/.config/quickshell/macbar/ and run:  qs -c macbar
+// liquidglass.frag and banana-mark-*.svg together in ~/.config/quickshell/macbar/ and run:  qs -c macbar
 //
 // Settings live in ~/.config/macbar/settings.json (Apple menu → System Settings…, or Control Center → Edit Controls).
 // On first run, appearance (dark mode, accent, font, glass tuning, wallpaper) is inherited from macdock's settings.json.
@@ -147,7 +147,7 @@ Scope {
             if (pass < 2) restart(); else pass = 0;      // a second pass ~0.5 s later, after the windows finished re-tiling
         }
     }
-    property string barLogoMode: "arch"       // "arch", "apple" (the MacShell mark; the old name keeps saved settings working), or "custom"
+    property string barLogoMode: "arch"       // "arch", "apple" (the banana; the old name keeps saved settings working), or "custom"
     property string barCustomLogoPath: ""     // absolute path, ~/path, or file URL for the custom menu-bar logo
     // The bar-size slider scales its widget groups while the left/right groups stay pinned to their corners.
     readonly property real barWidgetScale: Math.max(0.45, Math.min(1.55, barHeight / 28 * uiScale))
@@ -6133,7 +6133,7 @@ Scope {
                                     visible: mt.modelData.id === "apple" && root.barLogoMode === "apple"
                                     anchors.centerIn: parent
                                     width: 15; height: 15
-                                    source: !root.barTextDark ? Qt.resolvedUrl("macshell-mark-white.svg") : Qt.resolvedUrl("macshell-mark-black.svg")
+                                    source: !root.barTextDark ? Qt.resolvedUrl("banana-mark-white.svg") : Qt.resolvedUrl("banana-mark-black.svg")
                                     sourceSize: Qt.size(128, 160)
                                     fillMode: Image.PreserveAspectFit
                                     smooth: true

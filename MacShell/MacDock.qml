@@ -1651,10 +1651,10 @@ Scope {
                     SRow {
                         t: pal
                         title: I18n.tr("Menu Bar logo")
-                        subtitle: I18n.tr("Choose the Arch mark, the MacShell mark, or a custom image")
+                        subtitle: I18n.tr("Choose the Arch mark, the banana, or a custom image")
                         SSegmented {
                             t: pal
-                            model: ["Arch", "MacShell", "Custom"]
+                            model: ["Arch", "Banana", "Custom"]
                             segWidth: 68
                             current: !root.bar || root.bar.barLogoMode === "arch" ? 0 : (root.bar.barLogoMode === "apple" ? 1 : 2)
                             onPicked: i => {
@@ -4392,7 +4392,7 @@ Scope {
                             y: 138
                             width: parent.width
                             horizontalAlignment: Text.AlignHCenter
-                            text: I18n.tr("Version 0.5.3.1 \u2022 Hyprland \u2022 Quickshell")
+                            text: I18n.tr("Version 0.5.3.2 \u2022 Hyprland \u2022 Quickshell")
                             color: pal.text2
                             font.family: root.fontForWeight(Font.Normal, pal.fam)
                             font.pixelSize: 12
@@ -4468,7 +4468,7 @@ Scope {
                               role: "Owner — the menu bar, the Dock, the Liquid Glass the widgets and more... The one who actually knew what he was doing" },
                             { img: "assets/credits/vsoultann.png", name: "vSuol", gh: "vsoultann",
                               role: "Contributors — improved the Settings app, and most of the bugs you would find" },
-                            { img: "assets/macshell-logo.png", name: "MelodiKnight", gh: "MelodiKnight",
+                            { img: "assets/macshell-plus-logo.svg", name: "MelodiKnight", gh: "MelodiKnight",
                               role: "MacShell Plus — this edition: workspace overview, icon themes, online wallpapers, desktop file handling and more" }
                         ]
                         delegate: Item {
@@ -4527,7 +4527,7 @@ Scope {
                         Image {
                             anchors.horizontalCenter: parent.horizontalCenter; y: 16
                             width: 36; height: 36
-                            source: Qt.resolvedUrl(pal.dark ? "macshell-mark-white.svg" : "macshell-mark-black.svg")
+                            source: Qt.resolvedUrl(pal.dark ? "banana-mark-white.svg" : "banana-mark-black.svg")
                             sourceSize: Qt.size(72, 72); fillMode: Image.PreserveAspectFit; smooth: true
                         }
                         Text {

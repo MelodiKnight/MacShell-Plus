@@ -331,7 +331,7 @@ var strings = {
 
     // Settings: Menu Bar
     "Menu Bar logo": "Логотип в строке меню",
-    "Choose the Arch mark, the MacShell mark, or a custom image": "Знак Arch, логотип MacShell или своя картинка",
+    "Choose the Arch mark, the banana, or a custom image": "Знак Arch, банан или своя картинка",
     "Arch": "Arch",
     "Apple": "Apple",
     "Custom": "Своё",
