@@ -17,6 +17,7 @@
 </p>
 
 <p align="center">
+  <a href="#quick-start">Quick start</a> ·
   <a href="#what-plus-adds">What Plus adds</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#requirements">Requirements</a> ·
@@ -28,6 +29,22 @@
 </p>
 
 ---
+
+## Quick start
+
+You need Hyprland 0.55+ with a Lua config (`hyprland.lua`). On Arch and Fedora, the installer offers to install
+everything else.
+
+```sh
+git clone https://github.com/MelodiKnight/MacShell-Plus
+cd MacShell-Plus
+bash install.sh
+```
+
+Choose **6** for the graphical installer, then log out and back in. Your settings are kept, and any previous MacShell is
+backed up first. More detail: [full install guide](#install), [fresh Arch install](#fresh-arch-install-recommended-route).
+
+## About
 
 A macOS Tahoe–style **menu bar + Dock** for Hyprland, built on [Quickshell](https://quickshell.org), with a real-time
 "Liquid Glass" refraction shader, window previews, Spotlight, clipboard/emoji picker, notifications, Control Center,
