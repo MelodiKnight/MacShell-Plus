@@ -3550,7 +3550,7 @@ Scope {
     }
 
     // the MacShell logo: the icon of MacShell's own windows in the Alt+Tab switcher
-    readonly property string logoPath: decodeURIComponent(String(Qt.resolvedUrl("assets/macshell-logo.png")).replace(/^file:\/\//, ""))
+    readonly property string logoPath: decodeURIComponent(String(Qt.resolvedUrl("assets/macshell-plus-logo.png")).replace(/^file:\/\//, ""))
     // ── applications for Spotlight ──
     function iconSrc(name) {
         var fb = Icons.path("application-x-executable", true);

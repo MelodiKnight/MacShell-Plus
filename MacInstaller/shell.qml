@@ -809,7 +809,7 @@ Scope {
                     Image {
                         x: 6; anchors.verticalCenter: parent.verticalCenter
                         width: 38; height: 38
-                        source: Qt.resolvedUrl("assets/macshell-logo.png")
+                        source: Qt.resolvedUrl("assets/macshell-plus-logo.png")
                         sourceSize: Qt.size(96, 96)
                         fillMode: Image.PreserveAspectFit
                         smooth: true; mipmap: true
@@ -1306,12 +1306,12 @@ Scope {
                         Image {
                             anchors.horizontalCenter: parent.horizontalCenter
                             y: 16; width: 84; height: 84
-                            source: Qt.resolvedUrl("assets/macshell-logo.png")
+                            source: Qt.resolvedUrl("assets/macshell-plus-logo.png")
                             sourceSize: Qt.size(168, 168)
                             fillMode: Image.PreserveAspectFit
                             smooth: true; mipmap: true
                         }
-                        T { y: 106; width: parent.width; horizontalAlignment: Text.AlignHCenter; text: "MacShell Installer"; semi: true; font.pixelSize: 18 }
+                        T { y: 106; width: parent.width; horizontalAlignment: Text.AlignHCenter; text: "MacShell Plus Installer"; semi: true; font.pixelSize: 18 }
                         T { y: 130; width: parent.width; horizontalAlignment: Text.AlignHCenter; text: root.shortInst !== "" ? "Installed · " + root.shortInst : "Not installed"; color: root.pal.text2; font.pixelSize: 12 }
                     }
                 }

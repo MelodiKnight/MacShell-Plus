@@ -4373,7 +4373,7 @@ Scope {
                             x: (parent.width - width) / 2
                             y: 16
                             width: 84; height: 84
-                            source: Qt.resolvedUrl("assets/macshell-logo.png")
+                            source: Qt.resolvedUrl("assets/macshell-plus-logo.png")
                             sourceSize.width: 256; sourceSize.height: 256
                             fillMode: Image.PreserveAspectFit
                             smooth: true; mipmap: true
@@ -4382,7 +4382,7 @@ Scope {
                             y: 108
                             width: parent.width
                             horizontalAlignment: Text.AlignHCenter
-                            text: "macshell"
+                            text: "MacShell Plus"
                             color: pal.text
                             font.family: root.fontForWeight(Font.DemiBold, pal.fam)
                             font.pixelSize: 21
@@ -4392,7 +4392,7 @@ Scope {
                             y: 138
                             width: parent.width
                             horizontalAlignment: Text.AlignHCenter
-                            text: I18n.tr("Version 0.5.3.2 \u2022 Hyprland \u2022 Quickshell")
+                            text: I18n.tr("Version 0.5.3.3 \u2022 Hyprland \u2022 Quickshell")
                             color: pal.text2
                             font.family: root.fontForWeight(Font.Normal, pal.fam)
                             font.pixelSize: 12
@@ -4468,7 +4468,7 @@ Scope {
                               role: "Owner — the menu bar, the Dock, the Liquid Glass the widgets and more... The one who actually knew what he was doing" },
                             { img: "assets/credits/vsoultann.png", name: "vSuol", gh: "vsoultann",
                               role: "Contributors — improved the Settings app, and most of the bugs you would find" },
-                            { img: "assets/macshell-plus-logo.svg", name: "MelodiKnight", gh: "MelodiKnight",
+                            { img: "assets/credits/melodiknight.png", name: "MelodiKnight", gh: "MelodiKnight",
                               role: "MacShell Plus — this edition: workspace overview, icon themes, online wallpapers, desktop file handling and more" }
                         ]
                         delegate: Item {
@@ -4698,7 +4698,7 @@ Scope {
     // MacShell's own windows (About This Linux, Settings, Finder, Photos ...) all have the app id "org.quickshell":
     // they show the MacShell logo and name instead of a generic icon
     readonly property string appsIconPath: decodeURIComponent(String(Qt.resolvedUrl("assets/apps-dock.svg")).replace(/^file:\/\//, ""))
-    readonly property string logoPath: decodeURIComponent(String(Qt.resolvedUrl("assets/macshell-logo.png")).replace(/^file:\/\//, ""))
+    readonly property string logoPath: decodeURIComponent(String(Qt.resolvedUrl("assets/macshell-plus-logo.png")).replace(/^file:\/\//, ""))
     function isShellApp(appId) { return appId === "org.quickshell"; }
 
     function lookup(appId) {
