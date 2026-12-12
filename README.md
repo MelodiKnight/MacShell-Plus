@@ -11,6 +11,12 @@
 </p>
 
 <p align="center">
+  <img width="100%" alt="The workspace overview: ten desktops with their windows, and a search field" src="screenshots/overview.webp" />
+  <br>
+  <sub>The workspace overview</sub>
+</p>
+
+<p align="center">
   <a href="#what-plus-adds">What Plus adds</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#requirements">Requirements</a> ·
@@ -50,6 +56,24 @@ Best icon pack for the shell: https://github.com/Scrimas/MacOS-Like
 | **Notifications** | Clicking one opens the app that sent it; clear a single one from its popup or the lock screen | Notifications, MacLock |
 | **Lock screen** | Optional [face unlock](#face-unlock-optional) | MacLock |
 
+**Online wallpapers:** search five sources from the wallpaper picker.
+
+<p align="center">
+  <img width="100%" alt="The wallpaper picker's Online tab with Wallhaven results" src="screenshots/online-wallpapers.webp" />
+</p>
+
+**Icons & Cursor:** switch themes live, or build your own mix.
+
+<p align="center">
+  <img width="100%" alt="Settings, Icons & Cursor: installed icon themes and the custom icon pack" src="screenshots/icons-and-cursor.webp" />
+</p>
+
+**Low battery warning,** with Battery Saver one click away.
+
+<p align="center">
+  <img width="700" alt="Low battery popup at 10 percent" src="screenshots/low-battery.webp" />
+</p>
+
 ### Keys that Plus adds
 
 | Keys | Action |
@@ -88,7 +112,7 @@ this repository.
 
 ## Screenshots
 
-These pictures are from the original MacShell.
+These pictures are from the original MacShell. For the new features, see [What Plus adds](#what-plus-adds).
 
 ### MacShell
 
