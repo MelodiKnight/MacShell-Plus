@@ -44,6 +44,12 @@ bash install.sh
 Choose **6** for the graphical installer, then log out and back in. Your settings are kept, and any previous MacShell is
 backed up first. More detail: [full install guide](#install), [fresh Arch install](#fresh-arch-install-recommended-route).
 
+> **Plus replaces MacShell.** It keeps the original's folder and command names (`~/.config/quickshell/MacShell`,
+> `qs -c MacShell`, `macshell-install`), so your settings and keybinds still work. You can't have both installed at once.
+>
+> **Found a bug in Plus?** Please [report it here](https://github.com/MelodiKnight/MacShell-Plus/issues), not to the
+> original project.
+
 ## About
 
 A macOS Tahoe–style **menu bar + Dock** for Hyprland, built on [Quickshell](https://quickshell.org), with a real-time
@@ -197,6 +203,12 @@ The two are installed as **separate** Quickshell configs (neither lives inside t
 | `shell.qml` | Entry point. Shared hub: window geometry, wallpaper lookup, capture gating. |
 | `MacBar.qml` | Menu bar, Control Center, Spotlight, notifications, switcher, screenshots, wallpaper picker. |
 | `MacDock.qml` | Dock, window previews, and the Settings window. |
+| `MacOverview.qml` | **Plus:** the workspace overview. |
+| `MacBattery.qml` | **Plus:** the low battery popup. |
+| `Icons.qml` | **Plus:** icon lookup that can switch themes without a restart. |
+| `wifi-locate.py` | **Plus:** weather location from nearby Wi-Fi networks. |
+| `Desktop.qml`, `DesktopIcon.qml` | Desktop icons. Plus adds renaming, copy / paste and drag and drop. |
+| `macshell.lua` | Autostart and keybinds, installed to `~/.config/hypr/`. |
 | `ClockApp.qml` | The Clock app window (opened from the menu bar clock). |
 | `MacWidgets.qml` | Desktop widgets layer (data, placement, editing). |
 | `WidgetVisual.qml` | Draws one widget; shared by the desktop layer and the Liquid Glass backdrop, so menus refract the widgets too. |
@@ -214,9 +226,20 @@ The two are installed as **separate** Quickshell configs (neither lives inside t
 |---|---|
 | `shell.qml` | Entry point: session lock, IPC (`lockscreen`), preview mode. |
 | `LockScreen.qml` | The lock screen UI and PAM password check. |
+| `Backdrop.qml` | **Plus:** the wallpaper layer used with face unlock. |
 | `lock-via-ipc.sh` | Helper for your keybind: starts MacLock if needed, then locks. |
 | `Glass.qml`, `Glyph.qml`, `MorphGlyph.qml`, `MorphText.qml`, `ClockGlyph.qml`, `ContourGlow.qml` and the `*.frag` / `*.qsb` shaders | Visuals. |
 | `hyprland.lua` | Snippet with the keybind (copy it into your config). |
+
+**tools** (all from Plus)
+
+| File | Purpose |
+|---|---|
+| `macshell-theme` | Applies icon and pointer themes, and builds the custom icon mix. |
+| `macshell-wallsearch` | Searches and downloads online wallpapers. |
+| `macshell-desk-paste` | Copies and moves files for the desktop. |
+| `macshell-sysupdate` | Counts and installs system updates. |
+| `macshell-restart`, `macshell-darkmode-toggle` | Restart the shell; switch light / dark. |
 
 and more.
 
@@ -396,6 +419,12 @@ MacShell (installed: x.x.x)
 The other tools are still available as options: `--doctor`, `--low-power`, `--deps-only` (see `--help`).
 
 ## Hyprland configuration (Lua)
+
+The installer sets all of this up for you. By hand, the simplest way is to copy
+[`MacShell/macshell.lua`](MacShell/macshell.lua) to `~/.config/hypr/`, add `require("macshell")` to your `hyprland.lua`, and
+add the four layer rules below. That file has every keybind, including [the ones Plus adds](#keys-that-plus-adds).
+
+This is the minimum, with only the original MacShell's main keys:
 
 ```lua
 -- autostart (remove other bars / docks / notification daemons first).

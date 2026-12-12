@@ -1,5 +1,8 @@
 # MacGreeter: the MacShell login screen
 
+> **Not yet tested with MacShell Plus.** This login screen comes from the original MacShell and reuses MacLock's
+> `LockScreen.qml`, which Plus has changed. Preview it (see below) before you rely on it.
+
 MacGreeter shows the same screen as MacLock (`LockScreen.qml` is copied from your MacLock install, not duplicated in the
 repository) and logs in through [greetd](https://sr.ht/~kennylevinsen/greetd/). Arch Linux + Hyprland.
 
