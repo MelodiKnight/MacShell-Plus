@@ -1,0 +1,773 @@
+#!/usr/bin/env python3
+"""macshell-theme: icon + cursor themes for MacShell's Settings (local addition).
+
+  macshell-theme resolve THEME NAME..  JSON {name: file}: look icon names up in THEME (and what it inherits), like Qt would
+  macshell-theme fix-icons [--quiet]   repair app icons Qt draws wrongly (correct PNGs, used by MacShell Mix)
+  macshell-theme pack                  show the custom pack's settings (JSON)
+  macshell-theme pack build            (re)build ~/.local/share/icons/MacShell-Mix from ~/.config/macshell/iconpack.json
+  macshell-theme pack set KEY SOURCE   KEY: apple folders files apps devices symbols; SOURCE: base | mac  (rebuilds, re-applies)
+  macshell-theme list                  JSON: installed icon / cursor themes (with previews) and the current choice
+  macshell-theme icons NAME            apply an icon theme everywhere (KDE/Qt, GTK, MacShell) and restart MacShell
+  macshell-theme cursor NAME [SIZE]    apply a cursor theme everywhere (Hyprland live, KDE, GTK, X11 apps)
+  macshell-theme apply                 re-apply the saved choice (MacShell-mode login, switching to MacShell);
+                                       rebuilds MacShell Mix first if it is missing or out of date, checks it stuck
+  macshell-theme snapshot-end4         remember end4-pC's icon / cursor setup (before switching to MacShell)
+  macshell-theme restore-end4          put end4-pC's icon / cursor setup back (switching to end4)
+
+The choice is kept in ~/.config/macshell/theme.json.
+"""
+import json, os, re, shutil, struct, subprocess, sys, zlib, configparser
+
+HOME = os.path.expanduser("~")
+CONF = os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config"))
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.join(HOME, ".cache")), "macshell", "theme-previews")
+STATE = os.path.join(CONF, "macshell", "theme.json")
+END4 = os.path.join(CONF, "macshell", "theme-end4.json")
+ENVF = os.path.join(CONF, "macshell", "env")
+USER_DIRS = [os.path.join(HOME, ".local/share/icons"), os.path.join(HOME, ".icons")]
+DIRS = list(USER_DIRS)
+for _d in (os.environ.get("XDG_DATA_DIRS", "") + ":" + os.path.join(HOME, ".local/share/flatpak/exports/share")
+           + ":/var/lib/flatpak/exports/share:/usr/local/share:/usr/share").split(":"):
+    _d = os.path.join(_d, "icons") if _d else ""
+    if _d and _d not in DIRS and os.path.isdir(_d):
+        DIRS.append(_d)
+SKIP_ICONS = {"hicolor", "locolor", "default"}
+ICON_PREVIEW = [["folder", "inode-directory"], ["internet-web-browser", "web-browser", "firefox"],
+                ["utilities-terminal", "terminal", "org.kde.konsole"], ["user-trash", "user-trash-empty"],
+                ["system-file-manager", "org.kde.dolphin", "file-manager"], ["preferences-system", "systemsettings"]]
+CURSOR_PREVIEW = [["left_ptr", "default", "arrow"], ["hand2", "pointer", "pointing_hand"], ["xterm", "text", "ibeam"], ["watch", "wait"]]
+
+
+def run(*cmd):
+    try:
+        return subprocess.run(list(cmd), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=10).stdout.strip()
+    except Exception:
+        return ""
+
+
+def theme_dirs():
+    """name -> first directory found (user dirs win, like the icon lookup does)."""
+    out = {}
+    for d in DIRS:
+        try:
+            names = sorted(os.listdir(d))
+        except OSError:
+            continue
+        for n in names:
+            p = os.path.join(d, n)
+            if os.path.isdir(p) and n not in out:
+                out[n] = p
+    return out
+
+
+def read_index(path):
+    cp = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        cp.read(os.path.join(path, "index.theme"), encoding="utf-8")
+        return dict(cp["Icon Theme"]) if cp.has_section("Icon Theme") else {}
+    except Exception:
+        return {}
+
+
+# ── icon previews ──
+def find_icons(path, wanted):
+    """first matching file for each wanted group, preferring scalable svg, then the biggest png up to 128."""
+    best = {}
+    names = {n: gi for gi, g in enumerate(wanted) for n in g}
+    for root_, dirs, files in os.walk(path, followlinks=True):
+        size = 0
+        m = re.search(r"(\d+)x\d+|/(\d+)(?:/|$)", root_[len(path):])
+        if "scalable" in root_ or "symbolic" in root_:
+            size = 1000 if "symbolic" not in root_ else -1
+        elif m:
+            size = int(m.group(1) or m.group(2))
+            size = size if size <= 128 else 129 - size / 1000
+        for f in files:
+            base, ext = os.path.splitext(f)
+            if ext not in (".svg", ".png") or base not in names:
+                continue
+            gi = names[base]
+            rank = (size, -wanted[gi].index(base))
+            full = os.path.join(root_, f)
+            if not os.path.exists(full):
+                continue
+            if gi not in best or rank > best[gi][0]:
+                best[gi] = (rank, full)
+    return [best[i][1] if i in best else "" for i in range(len(wanted))]
+
+
+def icon_previews(name, path):
+    os.makedirs(CACHE, exist_ok=True)
+    key = os.path.join(CACHE, "icons-" + re.sub(r"[^A-Za-z0-9._-]", "_", name) + ".json")
+    try:
+        st = os.stat(path).st_mtime
+        c = json.load(open(key))
+        if c.get("mtime") == st:
+            return c["files"]
+    except Exception:
+        st = 0
+    files = find_icons(path, ICON_PREVIEW)
+    # inherited themes fill the gaps (WhiteSur-dark inherits most from WhiteSur, etc.)
+    if "" in files:
+        tds = theme_dirs()
+        for inh in read_index(path).get("inherits", "").split(","):
+            inh = inh.strip()
+            if inh and inh in tds and inh not in SKIP_ICONS:
+                more = find_icons(tds[inh], ICON_PREVIEW)
+                files = [a or b for a, b in zip(files, more)]
+            if "" not in files:
+                break
+    try:
+        json.dump({"mtime": st, "files": files}, open(key, "w"))
+    except Exception:
+        pass
+    return files
+
+
+# ── cursor previews: read an Xcursor file, write one frame as PNG ──
+def xcursor_png(src, dst, want=48):
+    try:
+        data = open(src, "rb").read()
+        if data[:4] != b"Xcur":
+            return False
+        hsize, _ver, ntoc = struct.unpack_from("<III", data, 4)
+        best = None
+        for i in range(ntoc):
+            typ, sub, pos = struct.unpack_from("<III", data, 16 + i * 12)
+            if typ != 0xFFFD0002:
+                continue
+            if best is None or abs(sub - want) < abs(best[0] - want):
+                best = (sub, pos)
+        if not best:
+            return False
+        pos = best[1]
+        _h, _t, _s, _v, w, h, _xh, _yh, _d = struct.unpack_from("<IIIIIIIII", data, pos)
+        px = data[pos + 36: pos + 36 + w * h * 4]
+        rows = []
+        for y in range(h):
+            row = bytearray(b"\x00")
+            for x in range(w):
+                b, g, r, a = px[(y * w + x) * 4:(y * w + x) * 4 + 4]
+                if a and a < 255:                      # Xcursor is premultiplied
+                    r, g, b = min(255, r * 255 // a), min(255, g * 255 // a), min(255, b * 255 // a)
+                row += bytes((r, g, b, a))
+            rows.append(bytes(row))
+        def chunk(t, d):
+            return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+        png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) \
+            + chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b"")
+        open(dst, "wb").write(png)
+        return True
+    except Exception:
+        return False
+
+
+def cursor_previews(name, path):
+    os.makedirs(CACHE, exist_ok=True)
+    out = []
+    for gi, group in enumerate(CURSOR_PREVIEW):
+        dst = os.path.join(CACHE, "cursor-%s-%d.png" % (re.sub(r"[^A-Za-z0-9._-]", "_", name), gi))
+        if os.path.exists(dst) and os.path.getmtime(dst) >= os.path.getmtime(path):
+            out.append(dst)
+            continue
+        ok = False
+        for n in group:
+            src = os.path.join(path, "cursors", n)
+            if os.path.exists(src) and xcursor_png(os.path.realpath(src), dst):
+                ok = True
+                break
+        out.append(dst if ok else "")
+    return out
+
+
+# ── state ──
+def load(path):
+    try:
+        return json.load(open(path))
+    except Exception:
+        return {}
+
+
+def save(path, d):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    json.dump(d, open(path, "w"), indent=1)
+
+
+def kread(f, group, key):
+    return run("kreadconfig6", "--file", f, "--group", group, "--key", key)
+
+
+def detect():
+    """what is in use right now"""
+    icons = kread("kdeglobals", "Icons", "Theme") or run("gsettings", "get", "org.gnome.desktop.interface", "icon-theme").strip("'")
+    cur = run("gsettings", "get", "org.gnome.desktop.interface", "cursor-theme").strip("'")
+    size = run("gsettings", "get", "org.gnome.desktop.interface", "cursor-size") or "24"
+    return {"icons": icons, "cursor": cur, "size": int(size) if size.isdigit() else 24}
+
+
+def current():
+    d = detect()
+    d.update({k: v for k, v in load(STATE).items() if k in ("icons", "cursor", "size") and v})
+    return d
+
+
+def cmd_list():
+    tds = theme_dirs()
+    icons, cursors = [], []
+    for n, p in tds.items():
+        idx = read_index(p)
+        user = any(p.startswith(u + "/") for u in USER_DIRS)
+        title = idx.get("name", n) or n
+        if os.path.isdir(os.path.join(p, "cursors")):
+            cursors.append({"name": n, "title": title, "user": user, "preview": cursor_previews(n, p),
+                            "hyprcursor": os.path.exists(os.path.join(p, "manifest.hl"))})
+        if n not in SKIP_ICONS and idx.get("directories"):
+            icons.append({"name": n, "title": title, "user": user, "preview": icon_previews(n, p)})
+    # two themes with the same display name (end4's generated Papirus copy says "Papirus-Dark"): show their folder names
+    for lst in (icons, cursors):
+        seen = {}
+        for t in lst:
+            seen[t["title"]] = seen.get(t["title"], 0) + 1
+        for t in lst:
+            if seen[t["title"]] > 1:
+                t["title"] = t["name"]
+    # store themes (KDE "Get New…" installs into the user folders) first
+    key = lambda t: (not t["user"], t["title"].lower())
+    print(json.dumps({"icons": sorted(icons, key=key), "cursors": sorted(cursors, key=key), "current": current()}))
+
+
+# ── applying ──
+def ini_set(path, section, key, value):
+    """set key=value in [section] of a simple ini file, creating it if needed (keeps every other line)."""
+    lines = open(path).read().splitlines() if os.path.exists(path) else []
+    out, sec, done, found_sec = [], None, False, False
+    for ln in lines:
+        m = re.match(r"\s*\[(.+)\]\s*$", ln)
+        if m:
+            if sec == section and not done:
+                out.append("%s=%s" % (key, value)); done = True
+            sec = m.group(1); found_sec = found_sec or sec == section
+        elif sec == section and re.match(r"\s*%s\s*=" % re.escape(key), ln):
+            if not done:
+                out.append("%s=%s" % (key, value)); done = True
+            continue
+        out.append(ln)
+    if not done:
+        if not found_sec:
+            out.append("[%s]" % section)
+        out.append("%s=%s" % (key, value))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "w").write("\n".join(out) + "\n")
+
+
+def env_set(key, value):
+    lines = open(ENVF).read().splitlines() if os.path.exists(ENVF) else ["# MacShell environment. macshell-start reads this file before it starts the shell."]
+    lines = [l for l in lines if not re.match(r"\s*export\s+%s=" % key, l)]
+    lines.append("export %s=%s   # set by Settings > Icons & Cursor" % (key, value))
+    open(ENVF, "w").write("\n".join(lines) + "\n")
+
+
+def apply_icons(name, restart_shell, reopen=False):
+    run("kwriteconfig6", "--file", "kdeglobals", "--group", "Icons", "--key", "Theme", name)
+    run("gsettings", "set", "org.gnome.desktop.interface", "icon-theme", name)
+    for g in ("gtk-3.0", "gtk-4.0"):
+        ini_set(os.path.join(CONF, g, "settings.ini"), "Settings", "gtk-icon-theme-name", name)
+    for q in ("qt6ct", "qt5ct"):
+        f = os.path.join(CONF, q, q + ".conf")
+        if os.path.exists(f):
+            ini_set(f, "Appearance", "icon_theme", name)
+    env_set("QS_ICON_THEME", name)
+    # running KDE / Qt apps reload their icons
+    for f in ("icon-cache.kcache",):
+        try:
+            os.remove(os.path.join(HOME, ".cache", f))
+        except OSError:
+            pass
+    run("dbus-send", "--session", "--type=signal", "/KGlobalSettings", "org.kde.KGlobalSettings.notifyChange", "int32:4", "int32:0")
+    run("dbus-send", "--session", "--type=signal", "/KIconLoader", "org.kde.KIconLoader.iconChanged", "int32:0")
+    if restart_shell:
+        # MacShell reads its icon theme when it starts: restart it, detached from the shell that asked
+        subprocess.Popen(["setsid", "-f", "sh", "-c",
+                          # `qs kill` makes macshell-start exit by itself (exit code 0); wait until the shell is gone, then start it again.
+                          # (anchored: only the shell itself, never this command line)
+                          "sleep 0.6; qs -c MacShell kill >/dev/null 2>&1; i=0; "
+                          "while pgrep -f '^qs -c MacShell$' >/dev/null && [ $i -lt 40 ]; do sleep 0.2; i=$((i+1)); done; "
+                          "setsid -f sh \"$HOME/.local/bin/macshell-start\" >/dev/null 2>&1; "
+                          + ("sleep 3; i=0; while [ $i -lt 10 ]; do qs -c MacShell ipc call settings pane iconscursor >/dev/null 2>&1 && break; sleep 1; i=$((i+1)); done"
+                             if reopen else "true")],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def apply_cursor(name, size):
+    size = int(size)
+    run("hyprctl", "setcursor", name, str(size))                       # Hyprland + every Wayland app, live
+    run("gsettings", "set", "org.gnome.desktop.interface", "cursor-theme", name)
+    run("gsettings", "set", "org.gnome.desktop.interface", "cursor-size", str(size))
+    run("kwriteconfig6", "--file", "kcminputrc", "--group", "Mouse", "--key", "cursorTheme", name)
+    run("kwriteconfig6", "--file", "kcminputrc", "--group", "Mouse", "--key", "cursorSize", str(size))
+    for g in ("gtk-3.0", "gtk-4.0"):
+        f = os.path.join(CONF, g, "settings.ini")
+        ini_set(f, "Settings", "gtk-cursor-theme-name", name)
+        ini_set(f, "Settings", "gtk-cursor-theme-size", str(size))
+    # X11 / XWayland apps without settings of their own fall back to the "default" theme
+    d = os.path.join(HOME, ".icons", "default")
+    os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, "index.theme"), "w").write("[Icon Theme]\nName=Default\nComment=Default cursor theme\nInherits=%s\n" % name)
+    # apps started from now on (Hyprland passes its environment down)
+    for k, v in (("XCURSOR_THEME", name), ("XCURSOR_SIZE", str(size)), ("HYPRCURSOR_THEME", name), ("HYPRCURSOR_SIZE", str(size))):
+        run("hyprctl", "dispatch", "function() hl.env('%s', '%s') end" % (k, v))
+    run("dbus-update-activation-environment", "--systemd", "XCURSOR_THEME=" + name, "XCURSOR_SIZE=" + str(size))
+    run("dbus-send", "--session", "--type=signal", "/KGlobalSettings", "org.kde.KGlobalSettings.notifyChange", "int32:5", "int32:0")
+
+
+# ── icon lookup in a given theme (MacShell's Icons.qml uses it to switch themes without a restart) ──
+# Written from the freedesktop Icon Theme Specification. Every theme is indexed once (one directory listing per icon
+# folder), so looking up many names costs dictionary reads instead of a file check per folder, name and extension.
+ICON_PX = 64
+FORMATS = {".svg": 0, ".png": 1, ".xpm": 2}        # lower = preferred at the same size
+
+
+def _px_off(sec, px):
+    """how many pixels an icon folder is away from the wanted size (0 = it covers it)"""
+    num = lambda key, default: int(sec.get(key) or default)
+    size = num("Size", 0)
+    kind = sec.get("Type", "Threshold")
+    if kind == "Fixed":
+        low = high = size
+    elif kind == "Scalable":
+        low, high = num("MinSize", size), num("MaxSize", size)
+    else:
+        slack = num("Threshold", 2)
+        low, high = size - slack, size + slack
+    if low <= px <= high:
+        return 0
+    return min(abs(px - low), abs(px - high))
+
+
+class IconTheme:
+    """one installed theme: its parents, and icon name -> best file"""
+
+    def __init__(self, name, skip=None):
+        self.parents, self.icons = [], {}
+        places = [p for p in (os.path.join(d, name) for d in DIRS) if os.path.isdir(p)]
+        index = next((p for p in places if os.path.isfile(os.path.join(p, "index.theme"))), None)
+        if index is None:
+            return
+        cp = configparser.ConfigParser(interpolation=None, strict=False)
+        cp.optionxform = str
+        try:
+            cp.read(os.path.join(index, "index.theme"), encoding="utf-8")
+            head = cp["Icon Theme"]
+        except (configparser.Error, KeyError, UnicodeDecodeError):
+            return
+        items = lambda key: [v.strip() for v in head.get(key, "").split(",") if v.strip()]
+        self.parents = items("Inherits")
+        rank = {}
+        order = 0
+        for place in places:
+            for folder in items("Directories") + items("ScaledDirectories"):
+                order += 1
+                if folder not in cp:
+                    continue
+                full = os.path.join(place, folder)
+                if skip and os.path.realpath(full).startswith(skip):
+                    continue
+                try:
+                    files = os.listdir(full)
+                except OSError:
+                    continue
+                cost = (int(cp[folder].get("Scale") or 1) != 1, _px_off(cp[folder], ICON_PX))
+                for f in files:
+                    stem, ext = os.path.splitext(f)
+                    if ext not in FORMATS:
+                        continue
+                    r = cost + (FORMATS[ext], order)
+                    if (stem not in rank or r < rank[stem]) and os.path.isfile(os.path.join(full, f)):
+                        rank[stem] = r
+                        self.icons[stem] = os.path.join(full, f)
+
+
+def theme_line(name, skip=None):
+    """the theme, then its ancestors depth first, hicolor last unless a theme names it earlier"""
+    seen = {}
+
+    def visit(n):
+        if n not in seen:
+            seen[n] = IconTheme(n, skip)
+            for parent in seen[n].parents:
+                visit(parent)
+
+    visit(name)
+    visit("hicolor")
+    return list(seen.values())
+
+
+def resolve_map(theme, names, skip=None):
+    line = theme_line(theme, skip)
+
+    def look_up(name):
+        short = name
+        while short:                               # folder-blue-open, folder-blue, folder
+            for t in line:
+                if short in t.icons:
+                    return t.icons[short]
+            short = short.rpartition("-")[0]
+        loose = ("/usr/share/pixmaps/" + name + ext for ext in FORMATS)
+        return next((f for f in loose if os.path.isfile(f)), "")
+
+    return {n: look_up(n) for n in names}
+
+
+def cmd_resolve(theme, names):
+    print(json.dumps(resolve_map(theme, names)))
+
+
+# ── icons Qt draws wrongly: Qt's SVG support is partial (no masks, filters, some clip paths), so an app icon that looks right
+#    everywhere else can show up as a flat silhouette in MacShell and KDE apps. fix-icons compares Qt's drawing of every app
+#    icon with librsvg's, and for the ones that differ puts a correct 256 px PNG in FIX_DIR, which MacShell Mix looks in first.
+FIX_DIR = os.path.join(HOME, ".local/share/macshell-icon-fixes")
+
+
+def app_icon_names():
+    names = set()
+    dirs = [os.path.join(HOME, ".local/share/applications")]
+    for d in (os.environ.get("XDG_DATA_DIRS", "") + ":" + os.path.join(HOME, ".local/share/flatpak/exports/share")
+              + ":/var/lib/flatpak/exports/share:/usr/local/share:/usr/share").split(":"):
+        if d and os.path.join(d, "applications") not in dirs:
+            dirs.append(os.path.join(d, "applications"))
+    for d in dirs:
+        try:
+            files = [f for f in os.listdir(d) if f.endswith(".desktop")]
+        except OSError:
+            continue
+        for f in files:
+            try:
+                for line in open(os.path.join(d, f), encoding="utf-8", errors="ignore"):
+                    if line.startswith("Icon="):
+                        n = line[5:].strip()
+                        if n and not n.startswith("/"):
+                            names.add(n)
+                        break
+            except OSError:
+                pass
+    return sorted(names)
+
+
+def cmd_fix_icons(quiet=False):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PyQt6.QtGui import QGuiApplication, QImage, QPainter
+        from PyQt6.QtSvg import QSvgRenderer
+        from PyQt6.QtCore import Qt
+    except ImportError:
+        print("fix-icons needs python-pyqt6", file=sys.stderr); return 1
+    if not shutil.which("rsvg-convert"):
+        print("fix-icons needs rsvg-convert (librsvg)", file=sys.stderr); return 1
+    import tempfile
+    from PyQt6.QtCore import qInstallMessageHandler
+    qInstallMessageHandler(lambda *a: None)            # Qt's own SVG warnings are the point here, not news
+    app = QGuiApplication.instance() or QGuiApplication(["fix-icons"])
+    theme = load(STATE).get("icons") or PACK_NAME
+    found = resolve_map(theme, app_icon_names(), skip=os.path.realpath(FIX_DIR))
+    S = 64
+    def qt_img(f):
+        r = QSvgRenderer(f)
+        img = QImage(S, S, QImage.Format.Format_ARGB32_Premultiplied); img.fill(Qt.GlobalColor.transparent)
+        if r.isValid():
+            p = QPainter(img); r.render(p); p.end()
+        return img
+    def diff(a, b):
+        # average difference, or a patch that is plainly wrong (lost rounded corners, a missing layer): either counts
+        tot, n, bad = 0, 0, 0
+        for y in range(0, S, 2):
+            for x in range(0, S, 2):
+                ca, cb = a.pixelColor(x, y), b.pixelColor(x, y)
+                d = abs(ca.red() - cb.red()) + abs(ca.green() - cb.green()) + abs(ca.blue() - cb.blue()) + 2 * abs(ca.alpha() - cb.alpha())
+                tot += d; n += 5 * 255
+                if d > 5 * 255 * 0.4:
+                    bad += 1
+        return max(tot / n, bad / (n / (5 * 255)) * 2.5)
+    os.makedirs(FIX_DIR, exist_ok=True)
+    tmp = tempfile.mkdtemp()
+    want, changed = set(), False
+    for name, path in sorted(found.items()):
+        if not path.endswith(".svg"):
+            continue
+        ref = os.path.join(tmp, "ref.png")
+        if subprocess.run(["rsvg-convert", "-w", str(S), "-h", str(S), "-a", "-o", ref, path], capture_output=True).returncode != 0:
+            continue
+        rimg = QImage(ref).convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+        if rimg.isNull():
+            continue
+        if diff(qt_img(path), rimg) < 0.05:
+            continue
+        want.add(name)
+        out = os.path.join(FIX_DIR, name + ".png")
+        if not os.path.exists(out) or os.path.getmtime(out) < os.path.getmtime(path):
+            subprocess.run(["rsvg-convert", "-w", "256", "-h", "256", "-a", "-o", out, path], capture_output=True)
+            changed = True
+        if not quiet:
+            print("fixed:", name, "(" + path + ")")
+    for f in os.listdir(FIX_DIR):
+        if f.endswith(".png") and f[:-4] not in want:
+            os.remove(os.path.join(FIX_DIR, f)); changed = True
+    shutil.rmtree(tmp, ignore_errors=True)
+    # dead links left behind in the personal hicolor folder (an app removed or moved its icon)
+    hc = os.path.join(HOME, ".local/share/icons/hicolor")
+    for dp, _, fs in os.walk(hc):
+        for f in fs:
+            fp = os.path.join(dp, f)
+            if os.path.islink(fp) and not os.path.exists(fp):
+                os.remove(fp)
+                if not quiet:
+                    print("removed dead link:", fp)
+    if changed and os.path.isdir(PACK_DIR):
+        pack_build()
+    if not quiet:
+        print("%d icon(s) needed a fix" % len(want))
+    return 0
+
+
+# ── custom icon pack "MacShell Mix": a base theme (Papirus) with chosen categories taken from a Mac theme (WhiteSur) ──
+PACK_NAME = "MacShell-Mix"
+PACK_DIR = os.path.join(HOME, ".local/share/icons", PACK_NAME)
+PACK_CONF = os.path.join(CONF, "macshell", "iconpack.json")
+PACK_DEFAULT = {"base": "Papirus", "mac": "WhiteSur", "apple": "mac", "folders": "mac", "files": "base",
+                "apps": "base", "devices": "base", "symbols": "base"}
+PACK_KEYS = ["apple", "folders", "files", "apps", "devices", "symbols"]
+# WhiteSur icons that are drawn as Apple's own apps. Every other app name that WhiteSur points at the same drawing
+# (Nautilus -> Finder, KCalc -> Calculator, ...) counts as Apple too.
+APPLE_SEEDS = ["system-file-manager", "Appstore", "preferences-system", "utilities-terminal", "accessories-calculator",
+               "org.gnome.Calendar", "accessories-clock", "accessories-notes", "org.gnome.Notes", "accessories-text-editor",
+               "org.kde.gwenview", "org.kde.okular", "org.gnome.Loupe", "utilities-system-monitor", "org.kde.spectacle",
+               "org.kde.ark", "org.kde.elisa", "org.gnome.Music", "web-browser", "internet-web-browser", "safari",
+               "view-app-grid", "mail-client", "org.gnome.Contacts", "org.gnome.Maps", "org.gnome.Weather", "font-manager",
+               "gnome-disks", "accessories-dictionary", "accessories-podcast", "org.gnome.Totem", "org.gnome.Cheese",
+               "help-browser", "org.gnome.Photos", "multimedia-video-player"]
+SYMBOL_CONTEXTS = ("actions", "status", "emblems", "categories", "animations", "emotes", "preferences")
+
+
+def pack_conf():
+    c = dict(PACK_DEFAULT)
+    c.update({k: v for k, v in load(PACK_CONF).items() if k in PACK_DEFAULT})
+    return c
+
+
+def find_theme(name):
+    for d in DIRS:
+        if os.path.isfile(os.path.join(d, name, "index.theme")):
+            return os.path.join(d, name)
+    return None
+
+
+def apple_names(mac):
+    sc = os.path.join(mac, "apps", "scalable")
+    targets = set()
+    for n in APPLE_SEEDS:
+        f = os.path.join(sc, n + ".svg")
+        if os.path.exists(f):
+            targets.add(os.path.realpath(f))
+    names = set()
+    try:
+        for f in os.listdir(sc):
+            if f.endswith(".svg") and os.path.realpath(os.path.join(sc, f)) in targets:
+                names.add(f[:-4])
+    except OSError:
+        pass
+    return names
+
+
+def pack_build():
+    c = pack_conf()
+    mac = find_theme(c["mac"])
+    if not mac or not find_theme(c["base"]):
+        print("missing theme: %s or %s" % (c["mac"], c["base"]), file=sys.stderr)
+        return 1
+    cp = configparser.ConfigParser(interpolation=None, strict=False)
+    cp.optionxform = str
+    cp.read(os.path.join(mac, "index.theme"), encoding="utf-8")
+    dirs = [d for d in cp["Icon Theme"].get("Directories", "").split(",") if d]   # @2x dirs: WhiteSur's are links to the same files
+    apple = apple_names(mac)
+    trash = lambda n: n.startswith("user-trash")
+    use = lambda k: c[k] == "mac"
+    tmp = PACK_DIR + ".new"
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp)
+    keep = []
+    fixed = set(f[:-4] for f in os.listdir(FIX_DIR) if f.endswith(".png")) if os.path.isdir(FIX_DIR) else set()
+    if fixed:
+        os.symlink(FIX_DIR, os.path.join(tmp, "fixes"))
+        keep.append("fixes")
+    for d in dirs:
+        ctx, _, size = d.partition("/")
+        src = os.path.join(mac, d)
+        if not os.path.isdir(src):
+            continue
+        symbolic = size == "symbolic"
+        if ctx in ("apps", "places"):
+            if symbolic:
+                continue                      # monochrome panel icons stay with the base theme
+            if ctx == "apps":
+                pick = lambda n: (n in apple and use("apple")) or (n not in apple and use("apps"))
+            else:
+                pick = lambda n: (trash(n) and use("apple")) or (not trash(n) and use("folders"))
+            files = [f for f in os.listdir(src) if pick(os.path.splitext(f)[0]) and os.path.splitext(f)[0] not in fixed]
+            if not files:
+                continue
+            os.makedirs(os.path.join(tmp, d))
+            for f in files:
+                os.symlink(os.path.realpath(os.path.join(src, f)), os.path.join(tmp, d, f))
+        else:
+            key = "files" if ctx == "mimes" else ("devices" if ctx == "devices" else ("symbols" if ctx in SYMBOL_CONTEXTS else None))
+            if not key or not use(key) or (symbolic and key != "symbols"):
+                continue
+            os.makedirs(os.path.join(tmp, ctx), exist_ok=True)
+            os.symlink(os.path.realpath(src), os.path.join(tmp, d))
+        keep.append(d)
+    lines = ["[Icon Theme]", "Name=MacShell Mix",
+             "Comment=%s with Apple icons from %s (made by MacShell Settings > Icons & Cursor)" % (c["base"], c["mac"]),
+             "Inherits=%s,breeze,hicolor" % c["base"], "Example=folder", "Directories=" + ",".join(keep), ""]
+    for d in keep:
+        lines.append("[%s]" % d)
+        if d == "fixes":
+            lines += ["Size=256", "Context=Applications", "Type=Scalable", "MinSize=8", "MaxSize=512", ""]
+            continue
+        for k, v in cp[d].items():
+            if k != "Scale":
+                lines.append("%s=%s" % (k, v))
+        lines.append("")
+    open(os.path.join(tmp, "index.theme"), "w").write("\n".join(lines))
+    shutil.rmtree(PACK_DIR, ignore_errors=True)
+    os.rename(tmp, PACK_DIR)
+    s = load(STATE)
+    if s.get("icons") == PACK_NAME:
+        # the pack is in use: make everything look again (MacShell's Icons.qml re-resolves when packRev changes)
+        s["packRev"] = int(s.get("packRev", 0)) + 1
+        save(STATE, s)
+        run("gsettings", "set", "org.gnome.desktop.interface", "icon-theme", c["base"])
+        apply_icons(PACK_NAME, False)
+    return 0
+
+
+def pack_stale():
+    """why the pack must be rebuilt before use, or None: it is missing, a theme it is made from was installed / updated
+    after it was built, or files it links to are gone (local addition)."""
+    idx = os.path.join(PACK_DIR, "index.theme")
+    if not os.path.isfile(idx):
+        return "pack missing"
+    built = os.path.getmtime(idx)
+    c = pack_conf()
+    for n in (c["base"], c["mac"]):
+        t = find_theme(n)
+        if not t:
+            continue
+        try:
+            if os.stat(os.path.join(t, "index.theme")).st_ctime > built + 1:
+                return "%s was updated" % n
+        except OSError:
+            pass
+    for dp, ds, fs in os.walk(PACK_DIR):
+        for f in fs:
+            fp = os.path.join(dp, f)
+            if os.path.islink(fp) and os.path.isabs(os.readlink(fp)) and not os.path.exists(fp):
+                return "broken link " + fp
+    return None
+
+
+def log(msg):
+    try:
+        d = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.join(HOME, ".cache")), "macshell")
+        os.makedirs(d, exist_ok=True)
+        import time
+        with open(os.path.join(d, "theme.log"), "a") as f:
+            f.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg))
+    except OSError:
+        pass
+
+
+def icons_in_place(name):
+    """True when KDE/Qt, GTK and MacShell's env all name this icon theme."""
+    try:
+        kde = subprocess.run(["kreadconfig6", "--file", "kdeglobals", "--group", "Icons", "--key", "Theme"],
+                             capture_output=True, text=True).stdout.strip()
+        gs = subprocess.run(["gsettings", "get", "org.gnome.desktop.interface", "icon-theme"],
+                            capture_output=True, text=True).stdout.strip().strip("'")
+    except OSError:
+        return True
+    env = open(ENVF).read() if os.path.exists(ENVF) else ""
+    return kde == name and gs == name and re.search(r"^export QS_ICON_THEME=%s\b" % re.escape(name), env, re.M) is not None
+
+
+def apply_saved_icons(name):
+    """login / switching to MacShell: make sure the chosen icon theme really is in use (local addition)."""
+    if name == PACK_NAME:
+        why = pack_stale()
+        if why:
+            log("rebuilding %s: %s" % (PACK_NAME, why))
+            if pack_build() != 0:
+                log("rebuild failed")
+    if not find_theme(name):
+        log("icon theme %s is not installed; left as it is" % name)
+        return
+    import time
+    for attempt in range(3):
+        apply_icons(name, False)
+        time.sleep(1.5)
+        if icons_in_place(name):
+            log("icons: %s applied" % name)
+            return
+        log("icons: %s did not stick (attempt %d), retrying" % (name, attempt + 1))
+    log("icons: gave up applying %s" % name)
+
+
+def cmd_pack(a):
+    if not a:
+        print(json.dumps(pack_conf())); return 0
+    if a[0] == "build":
+        return pack_build()
+    if a[0] == "set" and len(a) == 3 and a[1] in PACK_KEYS and a[2] in ("base", "mac"):
+        c = load(PACK_CONF); c.update({k: v for k, v in pack_conf().items()}); c[a[1]] = a[2]
+        save(PACK_CONF, c)
+        return pack_build()
+    print(__doc__); return 1
+
+
+def main(a):
+    if not a or a[0] in ("-h", "--help"):
+        print(__doc__); return 0
+    c = a[0]
+    if c == "list":
+        cmd_list()
+    elif c == "fix-icons":
+        return cmd_fix_icons("--quiet" in a)
+    elif c == "pack":
+        return cmd_pack(a[1:])
+    elif c == "resolve" and len(a) >= 2:
+        cmd_resolve(a[1], a[2:])
+    elif c == "icons" and len(a) >= 2:
+        s = load(STATE); s["icons"] = a[1]; save(STATE, s)
+        apply_icons(a[1], "--restart" in a, "--reopen" in a)
+    elif c == "cursor" and len(a) >= 2:
+        s = load(STATE); s["cursor"] = a[1]; s["size"] = int(a[2]) if len(a) > 2 else int(s.get("size", 24)); save(STATE, s)
+        apply_cursor(s["cursor"], s["size"])
+    elif c == "apply":
+        s = load(STATE)
+        if s.get("cursor"):
+            apply_cursor(s["cursor"], s.get("size", 24))
+        if s.get("icons"):
+            apply_saved_icons(s["icons"])
+    elif c == "snapshot-end4":
+        save(END4, detect())
+    elif c == "restore-end4":
+        s = load(END4)
+        if s.get("icons"):
+            apply_icons(s["icons"], False)
+        if s.get("cursor"):
+            apply_cursor(s["cursor"], s.get("size", 24))
+    else:
+        print(__doc__); return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

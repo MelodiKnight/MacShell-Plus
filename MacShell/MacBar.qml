@@ -1,7 +1,7 @@
 // macbar — a macOS Tahoe style menu bar for Hyprland, built on Quickshell.
 //
 // Part of the combined macbar + macdock shell (see shell.qml). Keep this file, MacDock.qml, shell.qml,
-// liquidglass.frag and apple-logo-*.svg together in ~/.config/quickshell/macbar/ and run:  qs -c macbar
+// liquidglass.frag and macshell-mark-*.svg together in ~/.config/quickshell/macbar/ and run:  qs -c macbar
 //
 // Settings live in ~/.config/macbar/settings.json (Apple menu → System Settings…, or Control Center → Edit Controls).
 // On first run, appearance (dark mode, accent, font, glass tuning, wallpaper) is inherited from macdock's settings.json.
@@ -147,7 +147,7 @@ Scope {
             if (pass < 2) restart(); else pass = 0;      // a second pass ~0.5 s later, after the windows finished re-tiling
         }
     }
-    property string barLogoMode: "arch"       // "arch", "apple", or "custom"
+    property string barLogoMode: "arch"       // "arch", "apple" (the MacShell mark; the old name keeps saved settings working), or "custom"
     property string barCustomLogoPath: ""     // absolute path, ~/path, or file URL for the custom menu-bar logo
     // The bar-size slider scales its widget groups while the left/right groups stay pinned to their corners.
     readonly property real barWidgetScale: Math.max(0.45, Math.min(1.55, barHeight / 28 * uiScale))
@@ -188,10 +188,10 @@ Scope {
     // included), with hysteresis so it never flickers, and falls back to the system look when both read equally well.
     // ═════════ UPDATE CHECK ═════════
     // Only ASKS whether a newer MacShell exists (assets/check-update.sh: the latest release, else VERSION on the main branch of
-    // github.com/0-ss/MacShell, compared with the VERSION file of this install). It never downloads or installs anything:
+    // github.com/MelodiKnight/MacShell-Plus, compared with the VERSION file of this install). It never downloads or installs anything:
     // the "Update" button just opens updateUrl in the browser.
     readonly property string updateScript: decodeURIComponent(String(Qt.resolvedUrl("assets/check-update.sh")).replace(/^file:\/\//, ""))
-    property string updateUrl: "https://github.com/0-ss/MacShell/releases/latest"     // ← the link the "Update" button opens
+    property string updateUrl: "https://github.com/MelodiKnight/MacShell-Plus/releases/latest"     // ← the link the "Update" button opens
     property bool updateChecking: false
     property string updateState: ""            // "" = not checked yet | uptodate | available | error
     property string updateVersion: ""          // the new version, e.g. "1.2.0"
@@ -225,6 +225,48 @@ Scope {
             }
         }
         onExited: root.updateChecking = false
+    }
+
+    // ═════════════ SYSTEM UPDATES (top-bar button, like end4-pC's UpdatesCount; local addition) ═════════════
+    // Count = repo (checkupdates) + AUR (yay/paru -Qua), via ~/.local/bin/macshell-sysupdate. Checked 1 min after start, then
+    // every 2 h, and again after an update run. Left click = update all in the terminal, right click = check again.
+    // qs -c MacShell ipc call sysupdates refresh | run
+    property int sysUpdCount: -1               // -1 = not checked yet
+    readonly property bool sysUpdChecking: sysUpdProc.running
+    readonly property bool sysUpdRunning: sysUpdRunProc.running
+    readonly property string sysUpdScript: (Quickshell.env("HOME") || "") + "/.local/bin/macshell-sysupdate"
+    function sysUpdRefresh() { if (!sysUpdProc.running) sysUpdProc.running = true; }
+    function sysUpdRun() {
+        if (sysUpdRunProc.running) return;
+        sysUpdRunProc.command = [root.terminal || "kitty", "-e", "sh", root.sysUpdScript, "run"];
+        sysUpdRunProc.running = true;
+    }
+    Process {
+        id: sysUpdProc
+        command: ["sh", root.sysUpdScript, "count"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                var n = parseInt(text.trim());
+                if (!isNaN(n)) root.sysUpdCount = n;
+            }
+        }
+    }
+    Process {
+        id: sysUpdRunProc
+        onExited: (code, status) => { sysUpdAfterT.restart(); }
+    }
+    Timer { id: sysUpdAfterT; interval: 1500; onTriggered: { root.sysUpdRefresh(); sysUpdNotifyT.restart(); } }
+    Timer {
+        id: sysUpdNotifyT; interval: 6000
+        onTriggered: Quickshell.execDetached(["notify-send", "-a", "MacShell", "Updates",
+            root.sysUpdCount === 0 ? "System up to date" : (root.sysUpdCount + " updates still pending")])
+    }
+    Timer { interval: 60 * 1000; running: true; onTriggered: root.sysUpdRefresh() }
+    Timer { interval: 120 * 60 * 1000; running: true; repeat: true; onTriggered: root.sysUpdRefresh() }
+    IpcHandler {
+        target: "sysupdates"
+        function refresh(): void { root.sysUpdRefresh(); }
+        function run(): void { root.sysUpdRun(); }
     }
 
     readonly property string recentScript: decodeURIComponent(String(Qt.resolvedUrl("assets/recent-files.sh")).replace(/^file:\/\//, ""))
@@ -363,6 +405,7 @@ Scope {
     property bool showDate: true
     property bool showSeconds: false
     property bool showBatteryPercent: true
+    property bool batteryWarnings: true       // low battery popup (MacBattery.qml)   [local addition]
     property bool showTray: true
     property bool showSearch: true
     property bool weekStartsMonday: false
@@ -383,13 +426,15 @@ Scope {
     property string spotWant: "home"          // which Spotlight panel the next request opens: home | clip | emoji | apps
     property int nightTemp: 4000
     // Control Center: ids of the enabled controls, in order (edit with Control Center → Edit Controls)
-    property var ccControls: ["wifi", "nowplaying", "bluetooth", "airplane", "focus", "record", "nightshift", "keepawake", "display", "sound"]
+    property var ccControls: ["wifi", "nowplaying", "bluetooth", "airplane", "focus", "record", "nightshift", "keepawake", "batterysaver", "display", "sound"]
     // Control Center: where each control sits, "id:col:row" strings (a string list so the settings signature notices changes). Controls
     // without an entry are placed first-fit; once the user edits the layout every control gets an entry, so nothing re-flows by itself.
     property var ccPos: []
     // Control Center: the size picked for a control with the corner knob, "id:w:h" strings (cells). Controls without an entry keep their default size.
     property var ccSizes: []
     property bool ccEditing: false             // Control Center is in "Edit Controls" mode (shows the empty cells and two spare rows)
+    property bool barMigUpd: false             // one-time: add the System updates button to an existing bar layout (local addition)
+    property bool ccMigSaver: false            // one-time: add the Battery Saver tile to an existing Control Center layout (local addition)
     property bool ccMigRec: false              // one-time: add the Screen Recording tile to an existing Control Center layout
     property bool recording: false
     property int recSecs: 0
@@ -408,14 +453,14 @@ Scope {
 
     readonly property var settingKeys: ["barEnabled", "darkMode", "appearanceMode", "accent", "fontFamily", "barHeight", "uiScaleAuto", "uiScaleManual", "glassOpacity",
         "barStyle", "barGlass", "glassRim", "glassGrain", "glassLiquid", "glassBlur", "barBgOpacity", "glassRealtime", "liveWallGlass", "glassDebug", "wallpaperPath", "use24h", "language", "showDate",
-        "showSeconds", "showBatteryPercent", "showTray", "showSearch",
+        "showSeconds", "showBatteryPercent", "batteryWarnings", "showTray", "showSearch",
         "spotlightEnabled", "reduceMotion", "ccEnabled", "notificationsEnabled", "clockAppEnabled", "ccStyle", "barLogoMode", "barCustomLogoPath", "barWidgets", "weekStartsMonday", "terminal", "launcher",
-        "filesCmd", "clipboardCmd", "appUsage", "clipHistory", "clipAutoPaste", "emojiRecent", "screenshotDir", "screenshotDesktop", "screenshotSave", "screenshotClipboard", "screenshotNotify", "nightTemp", "ccControls", "ccPos", "ccSizes", "ccMigRec", "wallpaperDir", "wallpaperFavs", "wallpaperCmd", "wallpaperVideo", "wpRestorePath", "uiSounds", "gamingMode", "gamingAuto", "ccMigGame", "lockArtBackground",
+        "filesCmd", "clipboardCmd", "appUsage", "clipHistory", "clipAutoPaste", "emojiRecent", "screenshotDir", "screenshotDesktop", "screenshotSave", "screenshotClipboard", "screenshotNotify", "nightTemp", "ccControls", "ccPos", "ccSizes", "ccMigRec", "ccMigSaver", "barMigUpd", "wallpaperDir", "wallpaperFavs", "wpProvider", "wpRes", "wpFilt", "wallpaperCmd", "wallpaperVideo", "wpRestorePath", "uiSounds", "gamingMode", "gamingAuto", "ccMigGame", "lockArtBackground",
         "lockClockStyle", "switcherStyle", "lockClockFont", "lockClockWeight", "lockClockMaterial", "lockClockIntensity", "lockClockTint", "lockClockDate", "autoContrast", "wallpaperAppearance", "wpPairLight", "wpPairDark",
         "notifDnd", "dnd", "nightOn", "keepAwake",
         "kbRepeatRate", "kbRepeatDelay", "mouseSens", "mouseNatural", "tpNatural", "tpTap", "tpDwt", "tpScroll"]
     // Optional bar widgets; tray and Spotlight use their existing showTray/showSearch settings.
-    property var barWidgets: ["appleMenu", "appMenus", "workspaces", "volume", "keyboard", "notifications", "wifi", "bluetooth", "privacy", "controlCenter", "clock"]
+    property var barWidgets: ["appleMenu", "appMenus", "workspaces", "updates", "volume", "keyboard", "notifications", "wifi", "bluetooth", "privacy", "controlCenter", "clock"]
     function barWidgetEnabled(id) { return barWidgets.indexOf(id) >= 0; }
     function resolvedBarLogoUrl() {
         var p = String(barCustomLogoPath || "").trim();
@@ -452,13 +497,14 @@ Scope {
         { id: "focus",      label: I18n.tr("Focus"),         glyph: "moon",       w: 2, h: 1, sizes: ccBtnSizes },
         { id: "nightshift", label: I18n.tr("Night Shift"),   glyph: "nightshift", w: 1, h: 1, sizes: ccBtnSizes },
         { id: "keepawake",  label: I18n.tr("Keep Awake"),    glyph: "coffee",     w: 1, h: 1, sizes: ccBtnSizes },
+        { id: "batterysaver", label: I18n.tr("Battery Saver"), glyph: "bolt",     w: 4, h: 1, sizes: [[1, 1], [2, 1], [2, 2], [4, 1]] },
         { id: "gaming",     label: I18n.tr("Game Mode"),     glyph: "gamepad",    w: 2, h: 1, sizes: ccBtnSizes },
         { id: "record",     label: I18n.tr("Screen Recording"), glyph: "record",  w: 2, h: 1, sizes: ccBtnSizes },
         { id: "nowplaying", label: I18n.tr("Now Playing"),   glyph: "note",       w: 2, h: 2, sizes: [[2, 2], [4, 1], [4, 2]] },
         { id: "display",    label: I18n.tr("Display"),       glyph: "sun",        w: 4, h: 1, sizes: [[4, 1]] },
         { id: "sound",      label: I18n.tr("Sound"),         glyph: "speaker",    w: 4, h: 1, sizes: [[4, 1]] }
     ]
-    readonly property var ccDefault: ["wifi", "nowplaying", "bluetooth", "airplane", "focus", "record", "nightshift", "keepawake", "display", "sound"]
+    readonly property var ccDefault: ["wifi", "nowplaying", "bluetooth", "airplane", "focus", "record", "nightshift", "keepawake", "batterysaver", "display", "sound"]
     // the control's definition with the size picked for it (the default when none is saved, or when the saved one isn't allowed any more)
     function ccDef(id) {
         for (var i = 0; i < ccCatalog.length; i++) {
@@ -1134,6 +1180,10 @@ Scope {
                 ctx.lineWidth = 2;
                 ctx.beginPath(); ctx.arc(9, 14.3, 1.7, 0.25, PI - 0.25); ctx.stroke();
                 ctx.lineWidth = 1.5;
+            } else if (k === "sysupdate") {      // arrow.down.circle (system updates button, local addition)
+                circ(9, 9, 6.6); ctx.stroke();
+                line(9, 5.4, 9, 12.2);
+                poly([6.1, 9.5, 9, 12.4, 11.9, 9.5], false);
             } else if (k === "close") {
                 line(5, 5, 13, 13); line(13, 5, 5, 13);
             } else if (k === "gear") {
@@ -2389,6 +2439,14 @@ Scope {
     }
     readonly property bool charging: hasBattery && (bat.state === UPowerDeviceState.Charging
                                                      || bat.state === UPowerDeviceState.FullyCharged)
+    // Battery Saver = the power-saver profile. Live, whoever changes it; turning it off goes back to the profile used before.   [local addition]
+    readonly property bool batterySaver: PowerProfiles.profile === PowerProfile.PowerSaver
+    property int saverPrev: PowerProfile.Balanced
+    function setBatterySaver(v) {
+        if (v === batterySaver) return;
+        if (v) saverPrev = PowerProfiles.profile;
+        PowerProfiles.profile = v ? PowerProfile.PowerSaver : saverPrev;
+    }
 
     // media
     readonly property var player: {
@@ -2989,9 +3047,11 @@ Scope {
     function pickColor() { sh("c=$(hyprpicker -a) && [ -n \"$c\" ] && notify-send -a macbar 'Color copied' \"$c\""); }
     Process {
         id: fileSearchProc
-        command: ["sh", "-c", "find \"$HOME\" \\( -type f -o -type d \\) -iname \"*$1*\" -not -path '*/.cache/*' -not -path '*/.local/share/Trash/*' -not -path '*/.git/*' -not -path '*/node_modules/*' 2>/dev/null | head -n 60", "sh", root.fileQuery]
+        // local change: fd instead of find (much faster; skips hidden and git-ignored files), up to 2000 matches, then ranked
+        command: ["sh", "-c", "if command -v fd >/dev/null 2>&1; then exec fd -i -F --max-results 2000 --exclude node_modules --exclude __pycache__ --exclude site-packages -- \"$1\" \"$HOME\" 2>/dev/null; fi; "
+            + "find \"$HOME\" -name '.*' -prune -o \\( -type f -o -type d \\) -iname \"*$1*\" -not -path '*/node_modules/*' -print 2>/dev/null | head -n 2000", "sh", root.fileQuery]
         stdout: StdioCollector { onStreamFinished: {
-            var a=text.trim().split("\n").filter(function(x){return x!=="";});
+            var a=root.rankFiles(text.trim().split("\n").filter(function(x){return x!=="";}), root.fileSearchFor);
             if (root.fileSearchFor === root.fileQuery) { root.fileHits=a; root.fileSearchPending=false; }
             else fileDebounce.restart();
         } }
@@ -3001,6 +3061,31 @@ Scope {
         if (root.fileQuery.length > 0 && !fileSearchProc.running) { root.fileSearchFor=root.fileQuery; root.fileSearchPending=true; fileSearchProc.running=true; }
     } }
     function updateFileSearch(q) { fileQuery=q; fileHits=[]; fileSearchPending=true; fileDebounce.restart(); }
+    // best matches first: the name itself (exact, start, start of a word, anywhere), then shallow paths and the usual folders
+    readonly property var fileHomeDirs: ["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos", "OneDrive"]
+    function rankFiles(paths, q) {
+        q = (q || "").toLowerCase();
+        var home = Quickshell.env("HOME") || "", out = [];
+        for (var i = 0; i < paths.length; i++) {
+            var p = paths[i], dir = p.charAt(p.length - 1) === "/";
+            if (dir) p = p.substring(0, p.length - 1);
+            var base = p.substring(p.lastIndexOf("/") + 1).toLowerCase(), stem = base.replace(/\.[^.]+$/, "");
+            var sc = 0;
+            if (base === q || stem === q) sc = 100;
+            else if (base.indexOf(q) === 0) sc = 80;
+            else if (new RegExp("[\\s._\\-]" + q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).test(base)) sc = 60;
+            else if (base.indexOf(q) >= 0) sc = 40;
+            else sc = 10;                                   // matched in a folder name above it
+            var rel = home && p.indexOf(home + "/") === 0 ? p.substring(home.length + 1) : p;
+            var depth = rel.split("/").length;
+            sc -= Math.min(depth, 12) * 2;
+            if (fileHomeDirs.indexOf(rel.split("/")[0]) >= 0) sc += 8;
+            if (dir) sc += 3;
+            out.push({ p: p, d: dir, s: sc });
+        }
+        out.sort(function (a, b) { return b.s - a.s || a.p.length - b.p.length; });
+        return out.slice(0, 200).map(function (o) { return (o.d ? "/" : "") + o.p; });   // a leading "//" marks a folder
+    }
     // recent files / folders for the Files button (assets/recent-files.sh)
     Process {
         id: recentProc
@@ -3158,6 +3243,17 @@ Scope {
         else spotRequest++;                       // every bar window listens and the focused screen opens Spotlight
     }
     function spotOpen(mode) { if (!spotlightEnabled) return; spotWant = mode; spotRequest++; }
+    // open Spotlight with some text already typed (the workspace overview hands over the first key typed in it)   [local addition]
+    property string spotSeed: ""
+    function spotSearch(text) {
+        if (!spotlightEnabled) return;
+        spotSeed = text || "";
+        spotWant = "home";
+        spotRequest++;
+    }
+    // more keys typed before Spotlight had the keyboard ("\b" = backspace)
+    signal spotTypeReq(string t)
+    function spotType(t) { spotTypeReq(t); }
     // qs -c MacShell ipc call controlcenter toggle | open | close   (works with the menu bar switched off too)
     signal ccRequest(bool open)
     IpcHandler {
@@ -3457,10 +3553,10 @@ Scope {
     readonly property string logoPath: decodeURIComponent(String(Qt.resolvedUrl("assets/macshell-logo.png")).replace(/^file:\/\//, ""))
     // ── applications for Spotlight ──
     function iconSrc(name) {
-        var fb = Quickshell.iconPath("application-x-executable", true);
+        var fb = Icons.path("application-x-executable", true);
         if (!name) return fb;
         if (name.indexOf("/") === 0) return "file://" + name;
-        var p = Quickshell.iconPath(name, true);
+        var p = Icons.path(name, true);
         return p !== "" ? p : fb;
     }
     readonly property var appList: {
@@ -3505,21 +3601,33 @@ Scope {
         for (i = 0; i < catOrder.length; i++) if (map[catOrder[i]]) secs.push({ name: catOrder[i], apps: map[catOrder[i]] });
         return secs;
     }
+    function foldText(t) { return String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+    function inOrder(q, t) {                     // every letter of q appears in t, in order ("gimp" in "GNU Image Manipulation Program")
+        var j = 0;
+        for (var i = 0; i < t.length && j < q.length; i++) if (t.charAt(i) === q.charAt(j)) j++;
+        return j === q.length;
+    }
     function searchApps(q) {
-        q = (q || "").trim().toLowerCase();
+        q = foldText(q).trim();
         if (q === "") return [];
         var list = appList, hits = [];
         for (var i = 0; i < list.length; i++) {
-            var e = list[i], n = e.name.toLowerCase(), sc = 0;
+            var e = list[i], n = foldText(e.name), sc = 0;
+            var words = n.split(/[\s\-_.:]+/).filter(function (w) { return w !== ""; });
+            var initials = words.map(function (w) { return w.charAt(0); }).join("");
+            var ident = foldText(e.id) + " " + foldText(e.execString || "");
             if (n === q) sc = 100;
-            else if (n.indexOf(q) === 0) sc = 80;
-            else if (n.indexOf(" " + q) >= 0) sc = 60;
-            else if (n.indexOf(q) >= 0) sc = 40;
-            else if ((e.genericName || "").toLowerCase().indexOf(q) >= 0) sc = 25;
-            else if ((e.comment || "").toLowerCase().indexOf(q) >= 0) sc = 10;
+            else if (n.indexOf(q) === 0) sc = 85;
+            else if (words.some(function (w) { return w.indexOf(q) === 0; })) sc = 70;
+            else if (q.length >= 2 && initials.indexOf(q) === 0) sc = 65;
+            else if (n.indexOf(q) >= 0) sc = 50;
+            else if (ident.indexOf(q) >= 0) sc = 35;
+            else if (foldText(e.genericName).indexOf(q) >= 0) sc = 30;
             else {
                 var kw = e.keywords || [];
-                for (var k = 0; k < kw.length; k++) if (String(kw[k]).toLowerCase().indexOf(q) >= 0) { sc = 15; break; }
+                for (var k = 0; k < kw.length; k++) if (foldText(kw[k]).indexOf(q) >= 0) { sc = 22; break; }
+                if (sc === 0 && foldText(e.comment).indexOf(q) >= 0) sc = 12;
+                if (sc === 0 && q.length >= 3 && inOrder(q, n)) sc = 8;
             }
             if (sc > 0) hits.push({ e: e, s: sc + Math.min(appUsage[e.id] || 0, 20) });
         }
@@ -3620,7 +3728,10 @@ Scope {
     }
     function fileItems(q) {
         var out = [];
-        for (var i = 0; i < fileHits.length && out.length < 60; i++) out.push(pathItem(fileHits[i], false, ""));
+        for (var i = 0; i < fileHits.length && out.length < 200; i++) {
+            var h = fileHits[i], d = h.indexOf("//") === 0;
+            out.push(pathItem(d ? h.substring(1) : h, d, ""));
+        }
         return out;
     }
     function recentItems() {
@@ -3641,13 +3752,18 @@ Scope {
             out=fileItems(fq); if(out.length===0) out.push({title:fileSearchPending?I18n.tr("Searching files…"):I18n.tr("No matching files"),sub:I18n.tr("Files"),glyph:"folder",run:function(){}});
             return out;
         }
-        if(s.length>0) out=appItems(q,4);
+        if(s.length>0) out=appItems(q,6);
         var cv=conversion(s); if(cv) out.unshift(cv);
         else { var expr=s.replace(/^=\s*/,""); var v=calcValue(expr); if(v!==null && (s.charAt(0)==="=" || /[+*/%xX×÷()]/.test(s))) out.unshift({title:String(Number(v.toPrecision(10))),sub:I18n.tr("Calculator · Return to copy"),glyph:"search",run:function(){Quickshell.execDetached(["wl-copy",String(v)]);}}); }
-        var wins=windowItems(q); for(var j=0;j<wins.length&&out.length<6;j++)out.push(wins[j]);
-        var acts=actionItems(q); for(var k=0;k<acts.length&&out.length<6;k++)if(acts[k].title.toLowerCase().indexOf(s)===0)out.push(acts[k]);
-        if(s.length>0 && out.length<7) out.push({title:I18n.tr("Search the web for “")+q.trim()+"”",sub:I18n.tr("Web Search · Return to open"),glyph:"search",run:function(){Quickshell.execDetached(["xdg-open","https://search.brave.com/search?q="+encodeURIComponent(q.trim())]);}});
-        return out.slice(0,8);
+        var wins=windowItems(q); for(var j=0;j<wins.length;j++)out.push(wins[j]);
+        var acts=actionItems(q); for(var k=0;k<acts.length;k++)if(acts[k].title.toLowerCase().indexOf(s)===0)out.push(acts[k]);
+        // local change: files and folders show up without typing "file " first (best matches, more with "file …")
+        if (s.length >= 2) {
+            if (fileQuery !== s) updateFileSearch(s);
+            var fl = fileItems(s); for (var f = 0; f < fl.length && f < 6; f++) out.push(fl[f]);
+        }
+        if(s.length>0) out.push({title:I18n.tr("Search the web for “")+q.trim()+"”",sub:I18n.tr("Web Search · Return to open"),glyph:"search",run:function(){Quickshell.execDetached(["xdg-open","https://search.brave.com/search?q="+encodeURIComponent(q.trim())]);}});
+        return out.slice(0,20);
     }
 
     function menuModelFor(name) {
@@ -3796,7 +3912,7 @@ Scope {
                 m.push(mi("Search\u2026", "", function () { root.search(); }));
                 if (has) m.push(mi(n + " Help", "", function () { root.helpFor(id, n); }));
                 m.push(msep());
-                m.push(mi("Hyprland Keybinds", "", function () { Quickshell.execDetached(["xdg-open", "https://github.com/0-ss/MacShell#hyprland-configuration-lua"]); }));
+                m.push(mi("Hyprland Keybinds", "", function () { Quickshell.execDetached(["xdg-open", "https://github.com/MelodiKnight/MacShell-Plus#hyprland-configuration-lua"]); }));
                 m.push(mi("Reload Hyprland Config", "", function () { Quickshell.execDetached(["hyprctl", "reload"]); }));
                 m.push(msep());
                 m.push(mi("Hyprland Wiki", "", function () { Quickshell.execDetached(["xdg-open", "https://wiki.hypr.land"]); }));
@@ -4193,7 +4309,7 @@ Scope {
         showTray = true; showSearch = true;
         spotlightEnabled = true; ccEnabled = true; notificationsEnabled = true; clockAppEnabled = true; ccStyle = "tiles";
         barLogoMode = "arch"; barCustomLogoPath = "";
-        barWidgets = ["appleMenu", "appMenus", "workspaces", "volume", "keyboard", "notifications", "wifi", "bluetooth", "privacy", "controlCenter", "clock"];
+        barWidgets = ["appleMenu", "appMenus", "workspaces", "updates", "volume", "keyboard", "notifications", "wifi", "bluetooth", "privacy", "controlCenter", "clock"];
         ccControls = ccDefault.slice(); ccPos = []; ccSizes = [];
         uiScaleAuto = true; uiScaleManual = 1.0;
     }
@@ -4224,6 +4340,28 @@ Scope {
                 var cg = root.ccControls.slice();
                 if (cg.indexOf("gaming") < 0) { var ri = cg.indexOf("record"); cg.splice(ri >= 0 ? ri + 1 : cg.length, 0, "gaming"); root.ccControls = cg; }
             }
+            if (!root.barMigUpd) {
+                root.barMigUpd = true;
+                if (root.barWidgets.indexOf("updates") < 0) { var bw = root.barWidgets.slice(); bw.push("updates"); root.barWidgets = bw; }
+                saveTimer.restart();
+            }
+            if (!root.ccMigSaver) {
+                root.ccMigSaver = true;
+                var cs = root.ccControls.slice();
+                if (cs.indexOf("batterysaver") < 0) {
+                    // a row of its own above the sliders: what sits from Display down moves one row lower
+                    var plan = root.ccLayout(cs, 0), dr = -1, cp = [], pk;
+                    for (pk = 0; pk < plan.items.length; pk++) if (plan.items[pk].id === "display") dr = plan.items[pk].row;
+                    if (dr >= 0 && plan.rows < root.ccMaxRows) {
+                        for (pk = 0; pk < plan.items.length; pk++) { var pi = plan.items[pk]; cp.push(pi.id + ":" + pi.col + ":" + (pi.row >= dr ? pi.row + 1 : pi.row)); }
+                        cp.push("batterysaver:0:" + dr);
+                        root.ccPos = cp;
+                    }
+                    var di = cs.indexOf("display"); cs.splice(di >= 0 ? di : cs.length, 0, "batterysaver");
+                    if (plan.rows < root.ccMaxRows) root.ccControls = cs;
+                }
+                saveTimer.restart();
+            }
             if (!root.ccMigRec) {
                 root.ccMigRec = true;
                 var cl = root.ccControls.slice();
@@ -4233,7 +4371,7 @@ Scope {
             inputApplyT.restart();
             if (root.barStyle === "liquid") root.startGlass();
         }
-        onLoadFailed: { root.ccMigRec = true; root.settingsReady = true; if (root.barStyle === "liquid") root.startGlass(); }
+        onLoadFailed: { root.ccMigRec = true; root.ccMigSaver = true; root.barMigUpd = true; root.settingsReady = true; if (root.barStyle === "liquid") root.startGlass(); }
     }
 
     // ═════════════ LIQUID GLASS BACKEND (same pipeline as macdock) ═════════════
@@ -4429,13 +4567,13 @@ Scope {
         root.notifRefs[id] = n;
         var ic = "";
         if (n.image && n.image !== "") ic = n.image;
-        else if (n.appIcon && n.appIcon !== "") ic = Quickshell.iconPath(n.appIcon, true);
+        else if (n.appIcon && n.appIcon !== "") ic = Icons.path(n.appIcon, true);
         var urg = 1;
         if (n.urgency === NotificationUrgency.Critical) urg = 2;
         else if (n.urgency === NotificationUrgency.Low) urg = 0;
         var rec = {
             nid: id, app: n.appName || "", summary: n.summary || "", body: n.body || "",
-            icon: ic || "", urgency: urg, time: Date.now(),
+            icon: ic || "", urgency: urg, time: Date.now(), de: String(n.desktopEntry || ""),
             timeout: n.expireTimeout > 0 ? Math.round(n.expireTimeout * 1000) : 0
         };
         notifHist.insert(0, rec);
@@ -4471,7 +4609,7 @@ Scope {
         var e = null;
         try { e = DesktopEntries.heuristicLookup ? DesktopEntries.heuristicLookup(app) : null; } catch (err) { e = null; }
         var nm = (e && e.icon) ? e.icon : app.toLowerCase();
-        return Quickshell.iconPath(nm, true) || "";
+        return Icons.path(nm, true) || "";
     }
     function lockNotifWrite() {
         var out = [], n = Math.min(notifUnread, notifHist.count, 20);
@@ -4491,7 +4629,12 @@ Scope {
     function notifDelete(id) {
         notifToastRemove(id);
         var i = notifIndex(notifHist, id);
-        if (i >= 0) notifHist.remove(i);
+        if (i >= 0) {
+            // the unread ones are the newest (top of the list): clearing one of them lowers the count, so the lock screen
+            // and the bell badge stay right
+            if (i < root.notifUnread) root.notifUnread--;
+            notifHist.remove(i);
+        }
         var n = root.notifRefs[id];
         if (n) { try { n.dismiss(); } catch (e) {} delete root.notifRefs[id]; }
     }
@@ -4528,6 +4671,12 @@ Scope {
                 for (var i = 0; i < n.actions.length; i++)
                     if (n.actions[i].identifier === "default") { n.actions[i].invoke(); break; }
             } catch (e) {}
+        }
+        // local addition: go to the app that sent it (its open window), or open the app when it is not running
+        var r = null, hi = notifIndex(notifHist, id), ti = notifIndex(notifToasts, id);
+        if (hi >= 0) r = notifHist.get(hi); else if (ti >= 0) r = notifToasts.get(ti);
+        if (r && root.hub && root.hub.dock && root.systemNotifApps.indexOf((r.app || "").toLowerCase()) < 0) {
+            try { root.hub.dock.openApp([r.de || "", r.app || ""]); } catch (e2) { console.log("[notif] open app:", e2); }
         }
         notifToastRemove(id);
     }
@@ -4649,6 +4798,18 @@ Scope {
         root.wpRebuild();
     }
     function wpIsVideo(p) { return /[.](mp4|webm|mkv|mov|m4v)$/i.test(p || ""); }
+    // right-click menu on a wallpaper (local addition): Set as Wallpaper / Move to Trash
+    property string wpCtxPath: ""
+    property real wpCtxX: 0
+    property real wpCtxY: 0
+    function wpTrash(path) {
+        if (!path) return;
+        var f = (root.wallpaperFavs || []).slice(), i = f.indexOf(path);
+        if (i >= 0) { f.splice(i, 1); root.wallpaperFavs = f; }
+        wpTrashProc.command = ["sh", "-c", 'gio trash -- "$1" 2>/dev/null || kioclient move "$1" trash:/ >/dev/null 2>&1', "sh", path];
+        wpTrashProc.running = true;
+    }
+    Process { id: wpTrashProc; onExited: root.wpRefresh() }
     readonly property string setwallScript: Quickshell.env("HOME") + "/.config/hypr-macshell/scripts/macshell-setwall.sh"
     // ── light / dark wallpaper pairs (macOS "Automatic / Light / Dark / Dynamic") ──
     property string wallpaperAppearance: "auto"     // auto (follows Dark Mode) | light | dark | dynamic (time of day)
@@ -4823,6 +4984,166 @@ Scope {
         }
     }
     onWallpaperFavsChanged: if (wpOpen) wpRebuild()
+
+    // ── online wallpapers (local addition, after end4-pC): search a source, download into the wallpaper folder ──
+    //    backend: ~/.local/bin/macshell-wallsearch (keys in ~/.config/macshell/wallpaper-keys.json or end4's keyring)
+    property bool wpOnline: false
+    property string wpProvider: "wallhaven"
+    property string wpRes: "1080p"
+    property string wpOnQuery: ""
+    property int wpOnPage: 0
+    property int wpOnPages: 0
+    property var wpOnItems: []
+    property bool wpOnBusy: false
+    property bool wpOnRestart: false
+    property string wpOnErr: ""
+    property string wpOnNoKey: ""             // the source that needs an API key first
+    property var wpDl: ({})                   // provider-id → "busy" | "done" | "fail"
+    readonly property var wpProviders: [
+        { id: "wallhaven", name: "Wallhaven", res: true }, { id: "unsplash", name: "Unsplash", res: true },
+        { id: "pexels", name: "Pexels", res: true }, { id: "blapples", name: "Blapples", res: false }, { id: "naive", name: "NA-ive", res: false }]
+    readonly property bool wpProvRes: { for (var i = 0; i < wpProviders.length; i++) if (wpProviders[i].id === wpProvider) return wpProviders[i].res; return false; }
+    readonly property string wpSearchBin: Quickshell.env("HOME") + "/.local/bin/macshell-wallsearch"
+    // ── filters (like end4-pC), remembered per source: wpFilt["provider.key"] ──
+    property var wpFilt: ({})
+    property bool wpFiltOpen: false
+    property string wpOnSeed: ""              // Wallhaven random order: keeps pages consistent
+    readonly property var wpFilterDefs: ({
+        wallhaven: [
+            { k: "sort", t: "Sort", def: "", opts: [["", "Auto"], ["toplist", "Top"], ["hot", "Hot"], ["date_added", "Newest"], ["relevance", "Relevance"], ["views", "Views"], ["favorites", "Favorites"], ["random", "Random"]] },
+            { k: "range", t: "Top of", def: "1M", when: "toplist", opts: [["1d", "Day"], ["3d", "3 days"], ["1w", "Week"], ["1M", "Month"], ["3M", "3 months"], ["6M", "6 months"], ["1y", "Year"]] },
+            { k: "order", t: "Order", def: "desc", opts: [["desc", "Descending"], ["asc", "Ascending"]] },
+            { k: "ratio", t: "Ratio", def: "", opts: [["", "Landscape"], ["16x9", "16:9"], ["16x10", "16:10"], ["21x9", "21:9"], ["32x9", "32:9"], ["9x16", "9:16"], ["10x16", "10:16"], ["1x1", "1:1"], ["4x3", "4:3"], ["3x2", "3:2"]] },
+            { k: "cats", t: "Categories", def: "111", bits: ["General", "Anime", "People"] },
+            { k: "purity", t: "Purity", def: "100", bits: ["SFW", "Sketchy", "NSFW"] },
+            { k: "color", t: "Color", def: "", swatch: true, opts: [["", "Any", ""], ["660000,990000,cc0000,cc3333", "Red", "#cc0000"], ["ffcc33,ff9900,ff6600", "Orange", "#ff6600"],
+                ["666600,999900,cccc33,ffff00", "Yellow", "#cccc33"], ["77cc33,669900,336600", "Green", "#669900"], ["66cccc,0099cc", "Cyan", "#66cccc"],
+                ["0066cc,0099cc,333399", "Blue", "#0066cc"], ["ea4c88,993399,663399,333399", "Purple", "#663399"], ["cc6633,996633,663300", "Brown", "#996633"],
+                ["000000,999999,cccccc,ffffff,424153", "Grayscale", "#999999"]] }],
+        unsplash: [
+            { k: "order", t: "Order", def: "relevant", opts: [["relevant", "Relevant"], ["latest", "Latest"]] },
+            { k: "orient", t: "Orientation", def: "landscape", opts: [["landscape", "Landscape"], ["portrait", "Portrait"], ["squarish", "Square"], ["any", "Any"]] },
+            { k: "color", t: "Color", def: "", swatch: true, opts: [["", "Any", ""], ["red", "Red", "#ff3b30"], ["orange", "Orange", "#ff9500"], ["yellow", "Yellow", "#ffcc00"],
+                ["green", "Green", "#34c759"], ["teal", "Teal", "#30b0c7"], ["blue", "Blue", "#007aff"], ["purple", "Purple", "#af52de"], ["magenta", "Magenta", "#ff2d92"],
+                ["black", "Black", "#000000"], ["white", "White", "#ffffff"], ["black_and_white", "Black & white", "#808080"]] }],
+        pexels: [
+            { k: "orient", t: "Orientation", def: "landscape", opts: [["landscape", "Landscape"], ["portrait", "Portrait"], ["square", "Square"], ["any", "Any"]] },
+            { k: "color", t: "Color", def: "", swatch: true, opts: [["", "Any", ""], ["red", "Red", "#ff3b30"], ["orange", "Orange", "#ff9500"], ["yellow", "Yellow", "#ffcc00"],
+                ["green", "Green", "#34c759"], ["turquoise", "Turquoise", "#30b0c7"], ["blue", "Blue", "#007aff"], ["violet", "Violet", "#af52de"], ["pink", "Pink", "#ff2d92"],
+                ["brown", "Brown", "#996633"], ["black", "Black", "#000000"], ["gray", "Gray", "#8e8e93"], ["white", "White", "#ffffff"]] }],
+        blapples: [
+            { k: "sort", t: "Sort", def: "", opts: [["", "Default"], ["newest", "Newest"]] },
+            { k: "color", t: "Color", def: "", swatch: true, opts: [["", "Any", ""], ["red", "Red", "#ff3b30"], ["orange", "Orange", "#ff9500"], ["yellow", "Yellow", "#ffcc00"],
+                ["green", "Green", "#34c759"], ["blue", "Blue", "#007aff"], ["purple", "Purple", "#af52de"]] }],
+        naive: [
+            { k: "sort", t: "Sort", def: "", opts: [["", "Default"], ["newest", "Newest"]] },
+            { k: "color", t: "Color", def: "", swatch: true, opts: [["", "Any", ""], ["red", "Red", "#ff3b30"], ["orange", "Orange", "#ff9500"], ["yellow", "Yellow", "#ffcc00"],
+                ["green", "Green", "#34c759"], ["blue", "Blue", "#007aff"], ["purple", "Purple", "#af52de"]] }]
+    })
+    readonly property var wpCurDefs: wpFilterDefs[wpProvider] || []
+    function wpF(key, def) { var v = (wpFilt || {})[wpProvider + "." + key]; return v === undefined ? def : v; }
+    function wpSetF(key, val) {
+        var m = Object.assign({}, wpFilt || {});
+        m[wpProvider + "." + key] = val;
+        wpFilt = m;
+        wpOnSearch();
+    }
+    function wpFlipBit(key, def, i) {
+        var v = String(wpF(key, def)).split("");
+        v[i] = v[i] === "1" ? "0" : "1";
+        if (v.join("").indexOf("1") < 0) return;          // at least one stays on
+        wpSetF(key, v.join(""));
+    }
+    function wpDefShown(d) { return !d.when || wpF("sort", "") === d.when || (d.when === "toplist" && wpF("sort", "") === "" && wpOnQuery.trim() === ""); }
+    function wpFiltersJson() {
+        var o = {}, defs = wpCurDefs;
+        for (var i = 0; i < defs.length; i++) { var v = wpF(defs[i].k, defs[i].def); if (v !== "") o[defs[i].k] = v; }
+        if (wpOnSeed !== "") o.seed = wpOnSeed;
+        return JSON.stringify(o);
+    }
+    readonly property int wpFiltCount: {
+        var n = 0, defs = wpCurDefs; wpFilt;
+        for (var i = 0; i < defs.length; i++) if (String(wpF(defs[i].k, defs[i].def)) !== String(defs[i].def)) n++;
+        if (wpProvRes && wpRes !== "1080p") n++;
+        return n;
+    }
+    function wpFiltReset() {
+        var m = Object.assign({}, wpFilt || {}), pre = wpProvider + ".";
+        for (var k in m) if (k.indexOf(pre) === 0) delete m[k];
+        wpFilt = m;
+        if (wpRes !== "1080p") wpRes = "1080p";     // (searches again by itself)
+        wpOnSearch();
+    }
+    onWpProviderChanged: if (wpOnline) wpOnSearch()
+    onWpResChanged: if (wpOnline && wpProvRes) wpOnSearch()
+    onWpOnlineChanged: if (wpOnline && wpOnItems.length === 0 && !wpOnBusy) wpOnSearch()
+    function wpOnSearch() {
+        if (wpOnBusy) { wpOnRestart = true; return; }
+        wpOnPage = 0; wpOnPages = 0; wpOnItems = []; wpOnErr = ""; wpOnNoKey = ""; wpOnSeed = "";
+        wpOnGo(1);
+    }
+    // one page at a time (local change): the grid is replaced, never grown, so scrolling does not stutter
+    property int wpOnReq: 1
+    function wpOnGo(n) {
+        if (wpOnBusy || wpOnNoKey !== "") return;
+        if (n < 1 || (wpOnPages > 0 && n > wpOnPages)) return;
+        wpOnErr = "";
+        wpOnBusy = true;
+        wpOnReq = n;
+        var q = wpOnQuery.trim();
+        wpOnProc.command = [wpSearchBin, "search", wpProvider, String(n), wpRes, "-n", "16", "-f", wpFiltersJson()].concat(q === "" ? [] : [q]);
+        wpOnProc.running = true;
+    }
+    function wpOnResult(text) {
+        wpOnBusy = false;
+        if (wpOnRestart) { wpOnRestart = false; wpOnSearch(); return; }
+        var d = null;
+        try { d = JSON.parse(text); } catch (e) { wpOnErr = I18n.tr("The search did not answer"); return; }
+        if (d.error === "nokey") { wpOnNoKey = d.provider || wpProvider; return; }
+        if (d.error) { wpOnErr = d.error; return; }
+        if (d.seed) wpOnSeed = d.seed;
+        wpOnPage = wpOnReq;
+        wpOnPages = d.pages || 1;
+        wpOnItems = d.items;
+    }
+    Process { id: wpOnProc; stdout: StdioCollector { onStreamFinished: root.wpOnResult(text) } }
+    function wpDlKey(it) { return root.wpProvider + "-" + it.id; }
+    function wpDlSet(k, v) { var m = Object.assign({}, root.wpDl); m[k] = v; root.wpDl = m; }
+    function wpDownload(it, apply) {
+        var k = wpDlKey(it);
+        if (root.wpDl[k] === "busy") return;
+        wpDlSet(k, "busy");
+        var pr = wpDlComp.createObject(root, { key: k, apply: apply });
+        pr.command = [wpSearchBin, "download", it.full, root.wpDirEff, k];
+        pr.running = true;
+    }
+    Component {
+        id: wpDlComp
+        Process {
+            id: dlp
+            property string key: ""
+            property bool apply: false
+            property string out: ""
+            stdout: StdioCollector { onStreamFinished: dlp.out = text.trim() }
+            onExited: code => Qt.callLater(function () {
+                if (code === 0 && dlp.out.indexOf("/") === 0) {
+                    root.wpDlSet(dlp.key, "done");
+                    root.wpRefresh();
+                    if (dlp.apply) { root.wpApply(dlp.out); root.wpOpen = false; }
+                    else root.wpStatus = "";
+                } else {
+                    root.wpDlSet(dlp.key, "fail");
+                }
+                dlp.destroy();
+            })
+        }
+    }
+    function wpSetKey(prov, key) {
+        if (key.trim() === "") return;
+        wpKeyProc.command = [wpSearchBin, "setkey", prov, key.trim()];
+        wpKeyProc.running = true;
+    }
+    Process { id: wpKeyProc; onExited: { root.wpOnNoKey = ""; root.wpOnSearch(); } }
     IpcHandler {
         target: "wallpapers"
         function toggle(): void { root.wpToggle(); }
@@ -4831,6 +5152,8 @@ Scope {
         function appearance(mode: string): void { if (["auto", "light", "dark", "dynamic"].indexOf(mode) >= 0) root.wallpaperAppearance = mode; }
         function open(): void { if (!root.wpOpen) root.wpToggle(); }
         function close(): void { root.wpOpen = false; }
+        function online(): void { root.wpOnline = true; if (!root.wpOpen) root.wpToggle(); }     // local addition: open on the Online tab
+        function filters(): void { root.wpOnline = true; root.wpFiltOpen = !root.wpFiltOpen; if (!root.wpOpen) root.wpToggle(); }
     }
 
     // ═════════════ WORKSPACES (centre of the bar) ═════════════
@@ -4889,8 +5212,8 @@ Scope {
     }
     function swIcon(a) {
         if (a.icon) return root.iconSrc(a.icon);
-        var p = Quickshell.iconPath(a.appId, true);
-        if (p === "") p = Quickshell.iconPath(a.appId.toLowerCase(), true);
+        var p = Icons.path(a.appId, true);
+        if (p === "") p = Icons.path(a.appId.toLowerCase(), true);
         return p !== "" ? p : root.iconSrc("");
     }
     function swBuild() {
@@ -5120,6 +5443,19 @@ Scope {
                 property bool spReqCalm: false
                 property int emCat: 0                   // emoji category tab (0 = recents)
                 property bool spHover: false            // spSel was just changed by the pointer, so lists must not scroll to it
+                // local addition: the pointer only picks a result once it really moves. Results sliding under a still
+                // pointer (while typing) fire hover events too, and used to steal the keyboard's selection.
+                property point spPtr: Qt.point(0, 0)
+                property bool spPtrKnown: false
+                function spPointerMoved(area) {
+                    var p = area.mapToItem(ui, area.mouseX, area.mouseY);
+                    var moved = spPtrKnown && (Math.abs(p.x - spPtr.x) > 1 || Math.abs(p.y - spPtr.y) > 1);
+                    spPtr = p; spPtrKnown = true;
+                    return moved;
+                }
+                function spHoverPick(area, idx) {
+                    if (spPointerMoved(area) && spSel !== idx) { spHover = true; spSel = idx; }
+                }
                 readonly property int emCols: 12
                 readonly property bool spFull: spMode === "apps" || spMode === "clip" || spMode === "emoji"
                 property var spResults: spMode === "actions" ? root.actionItems(spQuery)
@@ -5128,7 +5464,7 @@ Scope {
                                         : (spQuery.trim() === "" ? [] : root.homeItems(spQuery))))
 
                 function spSetMode(m) {
-                    spMode = m; spQuery = ""; spHoverLabel = ""; spSel = 0; armed = ""; clipMenu = false;
+                    spMode = m; spQuery = ""; spHoverLabel = ""; spSel = 0; armed = ""; clipMenu = false; spPtrKnown = false;
                     spInput.text = ""; appsInput.text = ""; clipInput.text = ""; emojiInput.text = "";
                     if (m === "clip") root.clipRefresh();
                     if (m === "emoji") emCat = root.emojiRecent.length > 0 ? 0 : 1;
@@ -5138,7 +5474,7 @@ Scope {
                 // so the next open starts from the home layout instead of collapsing the Apps / Clipboard / Emoji panel while it fades in)
                 function spResetClosed() {
                     if (spMode === "home" && spQuery === "" && spInput.text === "" && !clipMenu && armed === "" && spHoverLabel === "") return;
-                    spMode = "home"; spQuery = ""; spHoverLabel = ""; spSel = 0; spExpanded = ({}); armed = ""; clipMenu = false;
+                    spMode = "home"; spQuery = ""; spHoverLabel = ""; spSel = 0; spExpanded = ({}); armed = ""; clipMenu = false; spPtrKnown = false;
                     spInput.text = ""; appsInput.text = ""; clipInput.text = ""; emojiInput.text = "";
                 }
                 function spEscape() {
@@ -5261,7 +5597,17 @@ Scope {
                             ui.spReqCalm = (want === "clip" || want === "emoji");
                             ui.openPop("spot", 0);
                             if (want !== "home") ui.spSetMode(want);
+                            // seeded open (workspace overview): the typed text goes in now, not 60 ms later
+                            if (want === "home" && root.spotSeed !== "") { spInput.forceActiveFocus(); spInput.text = root.spotSeed; spInput.cursorPosition = spInput.text.length; root.spotSeed = ""; }
                         }
+                    }
+                    function onSpotTypeReq(t) {
+                        var fm = Hyprland.focusedMonitor;
+                        if (!(!fm || fm.name === win.modelData.name || Quickshell.screens.length === 1)) return;
+                        if (ui.pop !== "spot" || ui.spMode !== "home") return;
+                        if (t === "\b") spInput.text = spInput.text.slice(0, -1);
+                        else spInput.text += t;
+                        spInput.cursorPosition = spInput.text.length;
                     }
                 }
 
@@ -5787,7 +6133,7 @@ Scope {
                                     visible: mt.modelData.id === "apple" && root.barLogoMode === "apple"
                                     anchors.centerIn: parent
                                     width: 15; height: 15
-                                    source: !root.barTextDark ? Qt.resolvedUrl("apple-logo-white.svg") : Qt.resolvedUrl("apple-logo-black.svg")
+                                    source: !root.barTextDark ? Qt.resolvedUrl("macshell-mark-white.svg") : Qt.resolvedUrl("macshell-mark-black.svg")
                                     sourceSize: Qt.size(128, 160)
                                     fillMode: Image.PreserveAspectFit
                                     smooth: true
@@ -5934,6 +6280,55 @@ Scope {
                             }
                         }
 
+                        // system updates: count of pending updates; click = update all in the terminal, right click = check again (local addition)
+                        Item {
+                            id: updBtn
+                            readonly property bool on: root.barWidgetEnabled("updates")
+                            visible: on
+                            width: on ? updRow.width + 14 : 0; height: 28
+                            readonly property color tint: root.sysUpdCount > 200 ? "#ff453a" : root.sysUpdCount > 75 ? "#ff9f0a"
+                                                          : root.sysUpdCount > 0 ? bpal.fg : bpal.fg2
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: parent.width - 2; height: parent.height - 6; radius: 6
+                                color: updMouse.containsMouse ? bpal.hover : "transparent"
+                            }
+                            Row {
+                                id: updRow
+                                anchors.centerIn: parent
+                                spacing: 4
+                                Glyph {
+                                    id: updGlyph
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 16; height: 16; kind: "sysupdate"; color: updBtn.tint
+                                    SequentialAnimation on opacity {
+                                        running: root.sysUpdChecking || root.sysUpdRunning
+                                        loops: Animation.Infinite
+                                        onRunningChanged: if (!running) updGlyph.opacity = 1
+                                        NumberAnimation { to: 0.35; duration: 600; easing.type: Easing.InOutSine }
+                                        NumberAnimation { to: 1; duration: 600; easing.type: Easing.InOutSine }
+                                    }
+                                }
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: root.sysUpdCount < 0 ? "–" : String(root.sysUpdCount)
+                                    color: updBtn.tint
+                                    font.family: root.fontForWeight(Font.Normal, bpal.fam); font.pixelSize: 12
+                                }
+                            }
+                            MouseArea {
+                                id: updMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                onClicked: mouse => {
+                                    if (mouse.button === Qt.RightButton) {
+                                        root.sysUpdRefresh();
+                                        Quickshell.execDetached(["notify-send", "-a", "MacShell", "Updates", "Checking for updates..."]);
+                                    } else root.sysUpdRun();
+                                }
+                            }
+                        }
                         // Bluetooth has its own optional widget; it remains visible when the radio is off.
                         Item {
                             id: btBtn
@@ -6033,7 +6428,7 @@ Scope {
                                             width: Math.max(2, (parent.width - 3) * Math.min(1, root.batPct / 100))
                                             height: parent.height - 3
                                             radius: 2
-                                            color: root.charging ? "#30D158" : (root.batPct <= 15 ? "#FF453A" : bpal.fg)
+                                            color: root.batterySaver ? (bpal.dark ? "#FFD60A" : "#FFCC00") : root.charging ? "#30D158" : (root.batPct <= 15 ? "#FF453A" : bpal.fg)
                                         }
                                     }
                                     Rectangle { x: 23; y: 4; width: 2; height: 4; radius: 1; color: bpal.fg2 }
@@ -6490,6 +6885,9 @@ Scope {
                                 opacity: Math.min(1, tc * 2.2)
                                 Component.onCompleted: shown = true
                                 function dismiss() { if (leaving) return; leaving = true; goneTimer.restart(); }
+                                // local addition: the popup's X clears this notification for good (also from Notification Center and the lock screen)
+                                property bool clearing: false
+                                function clearIt() { if (leaving) return; clearing = true; dismiss(); }
                                 // Notification Center opened: record this popup's spot and hand over instantly — the card in the
                                 // panel starts exactly here and flies into its slot (one object, no duplicate)
                                 property real mergeDy: 0
@@ -6509,7 +6907,7 @@ Scope {
                                         handOff.restart();
                                     }
                                 }
-                                Timer { interval: 790; id: goneTimer; onTriggered: root.notifToastRemove(toast.nid) }
+                                Timer { interval: 790; id: goneTimer; onTriggered: { if (toast.clearing) root.notifDelete(toast.nid); else root.notifToastRemove(toast.nid); } }
                                 Timer {
                                     interval: toast.life
                                     running: toast.shown && !toast.leaving && !thov.hovered
@@ -6575,7 +6973,7 @@ Scope {
                                     app: toast.app; summary: toast.summary; body: toast.body; icon: toast.icon
                                     urgency: toast.urgency; stamp: toast.time; nowMs: clock.date.getTime()
                                     showClose: thov.hovered
-                                    onCloseClicked: toast.dismiss()
+                                    onCloseClicked: toast.clearIt()
                                 }
                                 }
                                 }
@@ -8129,6 +8527,7 @@ Scope {
                         case "sound": return cSound;
                         case "record": return cRecord;
                         case "gaming": return cGaming;
+                        case "batterysaver": return cSaver;
                         }
                         return null;
                     }
@@ -8226,6 +8625,17 @@ Scope {
                             title: I18n.tr("Keep Awake")
                             subtitle: root.keepAwake ? I18n.tr("On") : I18n.tr("Off")
                             onClicked: root.keepAwake = !root.keepAwake
+                        }
+                    }
+                    Component {
+                        id: cSaver
+                        CCButton {
+                            t: ccPal; gx: ccg
+                            on: root.batterySaver
+                            kind: "bolt"; onTint: "#FFB800"
+                            title: I18n.tr("Battery Saver")
+                            subtitle: root.batterySaver ? I18n.tr("On") : I18n.tr("Off")
+                            onClicked: root.setBatterySaver(!root.batterySaver)
                         }
                     }
                     Component {
@@ -9082,10 +9492,10 @@ Scope {
                 id: wpRoot
                 anchors.fill: parent
                 focus: true
-                Keys.onEscapePressed: event => { if (root.wpQuery !== "") root.wpQuery = ""; else root.wpOpen = false; event.accepted = true; }
+                Keys.onEscapePressed: event => { if (root.wpCtxPath !== "") root.wpCtxPath = ""; else if (root.wpFiltOpen) root.wpFiltOpen = false; else if (root.wpQuery !== "") root.wpQuery = ""; else root.wpOpen = false; event.accepted = true; }
                 Connections {
                     target: root
-                    function onWpOpenChanged() { if (root.wpOpen) { root.wpQuery = ""; wpGrid.currentIndex = 0; wpGrid.forceActiveFocus(); } }
+                    function onWpOpenChanged() { if (!root.wpOpen) { root.wpFiltOpen = false; root.wpCtxPath = ""; } if (root.wpOpen) { root.wpQuery = ""; wpGrid.currentIndex = 0; if (root.wpOnline) wpOnSearchIn.forceActiveFocus(); else wpGrid.forceActiveFocus(); } }
                     function onWpQueryChanged() {
                         if (wpSearch.text !== root.wpQuery) wpSearch.text = root.wpQuery;
                         wpGrid.currentIndex = 0;
@@ -9164,8 +9574,34 @@ Scope {
                             Text { anchors.centerIn: parent; text: I18n.tr("Choose\u2026"); color: pal.fg; font.family: root.fontForWeight(Font.Medium, pal.fam); font.pixelSize: 12; font.weight: Font.Medium }
                             MouseArea { id: wpChooseMa; anchors.fill: parent; hoverEnabled: true; onClicked: root.wpPickFolder() }
                         }
+                        // local addition: My Wallpapers | Online
                         Rectangle {
-                            anchors.left: wpTitle.right; anchors.leftMargin: 18
+                            id: wpModeSeg
+                            anchors.left: wpTitle.right; anchors.leftMargin: 14
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: wpModeRow.width + 6; height: 30; radius: 10
+                            color: pal.tile
+                            border.width: 1; border.color: pal.tileBorder
+                            Row {
+                                id: wpModeRow
+                                x: 3; anchors.verticalCenter: parent.verticalCenter
+                                Repeater {
+                                    model: [{ on: false, t: I18n.tr("My Wallpapers") }, { on: true, t: I18n.tr("Online") }]
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        readonly property bool act: root.wpOnline === modelData.on
+                                        width: wpModeTx.implicitWidth + 22; height: 24; radius: 8
+                                        color: act ? pal.accent : (wpModeMa.containsMouse ? pal.btnHover : "transparent")
+                                        Text { id: wpModeTx; anchors.centerIn: parent; text: parent.modelData.t; color: parent.act ? "white" : pal.fg
+                                               font.family: root.fontForWeight(Font.Medium, pal.fam); font.pixelSize: 12; font.weight: Font.Medium }
+                                        MouseArea { id: wpModeMa; anchors.fill: parent; hoverEnabled: true
+                                                    onClicked: { root.wpOnline = parent.modelData.on; if (root.wpOnline) wpOnSearchIn.forceActiveFocus(); else wpGrid.forceActiveFocus(); } }
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            anchors.left: wpModeSeg.right; anchors.leftMargin: 10
                             anchors.right: wpChoose.left; anchors.rightMargin: 10
                             anchors.verticalCenter: parent.verticalCenter
                             height: 30; radius: 10
@@ -9191,6 +9627,7 @@ Scope {
                     // ── search + status ──
                     Rectangle {
                         id: wpSearchBox
+                        visible: !root.wpOnline
                         x: 22; y: 54
                         width: Math.min(260, parent.width * 0.4); height: 28; radius: 10
                         color: pal.tile
@@ -9232,6 +9669,7 @@ Scope {
                     }
                     Text {
                         id: wpSub
+                        visible: !root.wpOnline
                         anchors.left: wpSearchBox.right; anchors.leftMargin: 14
                         anchors.right: parent.right; anchors.rightMargin: 22
                         y: 54; height: 28
@@ -9248,6 +9686,7 @@ Scope {
                     // ── grid ──
                     GridView {
                         id: wpGrid
+                        visible: !root.wpOnline
                         x: 16; y: 94
                         width: parent.width - 38; height: parent.height - 94 - 14
                         clip: true
@@ -9259,6 +9698,12 @@ Scope {
                         keyNavigationEnabled: true
                         highlightMoveDuration: 0
                         Keys.onPressed: event => {
+                            if (event.key === Qt.Key_Tab) { root.wpOnline = true; wpOnSearchIn.forceActiveFocus(); event.accepted = true; return; }
+                            if (event.key === Qt.Key_Delete && currentIndex >= 0 && currentIndex < root.wpShown.length) {
+                                var it = wpGrid.currentItem, g2 = it ? it.mapToItem(wpPanel, it.width / 2, it.height / 2) : Qt.point(wpPanel.width / 2, wpPanel.height / 2);
+                                root.wpCtxX = g2.x; root.wpCtxY = g2.y; root.wpCtxPath = root.wpShown[currentIndex].path;
+                                event.accepted = true; return;
+                            }
                             var ok = currentIndex >= 0 && currentIndex < root.wpShown.length;
                             if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && ok) {
                                 root.wpApply(root.wpShown[currentIndex].path); root.wpOpen = false; event.accepted = true;
@@ -9369,7 +9814,16 @@ Scope {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     onPositionChanged: wpGrid.currentIndex = wc.index      // real mouse movement only, so the keyboard keeps control
-                                    onClicked: { root.wpApply(wc.modelData.path); root.wpOpen = false; }
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                    onClicked: mouse => {
+                                        if (mouse.button === Qt.RightButton) {
+                                            var g = wcMa.mapToItem(wpPanel, mouse.x, mouse.y);
+                                            wpGrid.currentIndex = wc.index;
+                                            root.wpCtxX = g.x; root.wpCtxY = g.y; root.wpCtxPath = wc.modelData.path;
+                                            return;
+                                        }
+                                        root.wpApply(wc.modelData.path); root.wpOpen = false;
+                                    }
                                 }
                                 // favourite star
                                 Rectangle {
@@ -9397,7 +9851,7 @@ Scope {
                     // ── scrollbar ──
                     Item {
                         id: wpTrack
-                        visible: wpGrid.contentHeight > wpGrid.height + 1
+                        visible: !root.wpOnline && wpGrid.contentHeight > wpGrid.height + 1
                         x: parent.width - 16; y: wpGrid.y + 2
                         width: 10; height: wpGrid.height - 4
                         readonly property real ratio: Math.min(1, wpGrid.visibleArea.heightRatio)
@@ -9439,7 +9893,7 @@ Scope {
                         }
                     }
                     Text {
-                        visible: root.wpShown.length === 0
+                        visible: !root.wpOnline && root.wpShown.length === 0
                         anchors.centerIn: parent
                         width: parent.width - 80
                         horizontalAlignment: Text.AlignHCenter
@@ -9448,6 +9902,448 @@ Scope {
                               : I18n.tr("No images in ") + root.wpDirEff + I18n.tr("\nDrop some in, or pick another folder with Choose\u2026")
                         color: pal.fg2
                         font.family: root.fontForWeight(Font.Normal, pal.fam); font.pixelSize: 13
+                    }
+
+                    // ═════════ Online (local addition): search a source, click = download + apply, ↓ = download only ═════════
+                    Item {
+                        id: wpOnBar
+                        visible: root.wpOnline
+                        x: 22; y: 54
+                        width: parent.width - 44; height: 28
+                        Rectangle {
+                            id: wpOnSearchBox
+                            width: Math.min(220, parent.width * 0.3); height: 28; radius: 10
+                            color: pal.tile
+                            border.width: 1
+                            border.color: wpOnSearchIn.activeFocus ? pal.accent : pal.tileBorder
+                            Glyph { x: 9; anchors.verticalCenter: parent.verticalCenter; width: 13; height: 13; kind: "search"; color: pal.fg2 }
+                            TextInput {
+                                id: wpOnSearchIn
+                                anchors.fill: parent
+                                anchors.leftMargin: 30; anchors.rightMargin: 10
+                                verticalAlignment: TextInput.AlignVCenter
+                                clip: true
+                                selectByMouse: true
+                                color: pal.fg
+                                selectionColor: pal.accent
+                                font.family: root.fontForWeight(Font.Normal, pal.fam); font.pixelSize: 12
+                                text: root.wpOnQuery
+                                onTextChanged: if (root.wpOnQuery !== text) root.wpOnQuery = text
+                                Keys.onReturnPressed: root.wpOnSearch()
+                                Keys.onEnterPressed: root.wpOnSearch()
+                                Keys.onDownPressed: wpOnGrid.forceActiveFocus()
+                                Keys.onTabPressed: { root.wpOnline = false; wpGrid.forceActiveFocus(); }
+                                Keys.onEscapePressed: event => { if (root.wpFiltOpen) root.wpFiltOpen = false; else if (text !== "") text = ""; else root.wpOpen = false; event.accepted = true; }
+                                Text {
+                                    visible: wpOnSearchIn.text === "" && !wpOnSearchIn.activeFocus
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: I18n.tr("Search online, Enter")
+                                    color: pal.fg3
+                                    font.family: root.fontForWeight(Font.Normal, pal.fam); font.pixelSize: 12
+                                }
+                            }
+                        }
+                        Row {
+                            id: wpProvRow
+                            anchors.left: wpOnSearchBox.right; anchors.leftMargin: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 4
+                            Repeater {
+                                model: root.wpProviders
+                                delegate: Rectangle {
+                                    required property var modelData
+                                    readonly property bool act: root.wpProvider === modelData.id
+                                    width: wpPvTx.implicitWidth + 18; height: 26; radius: 9
+                                    color: act ? pal.accent : (wpPvMa.containsMouse ? pal.btnHover : pal.btnOff)
+                                    Text { id: wpPvTx; anchors.centerIn: parent; text: parent.modelData.name; color: parent.act ? "white" : pal.fg
+                                           font.family: root.fontForWeight(Font.Medium, pal.fam); font.pixelSize: 11; font.weight: Font.Medium }
+                                    MouseArea { id: wpPvMa; anchors.fill: parent; hoverEnabled: true; onClicked: root.wpProvider = parent.modelData.id }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            id: wpFiltBtn
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: wpFiltTx.implicitWidth + 20; height: 26; radius: 9
+                            color: root.wpFiltOpen ? pal.accent : (wpFiltMa.containsMouse ? pal.btnHover : pal.btnOff)
+                            Text { id: wpFiltTx; anchors.centerIn: parent
+                                   text: I18n.tr("Filters") + (root.wpFiltCount > 0 ? "  \u00b7 " + root.wpFiltCount : "")
+                                   color: root.wpFiltOpen ? "white" : pal.fg
+                                   font.family: root.fontForWeight(Font.Medium, pal.fam); font.pixelSize: 11; font.weight: Font.Medium }
+                            MouseArea { id: wpFiltMa; anchors.fill: parent; hoverEnabled: true; onClicked: root.wpFiltOpen = !root.wpFiltOpen }
+                        }
+                        Row {
+                            id: wpResRow
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 4
+                            visible: false          // moved into the Filters popover
+                            Repeater {
+                                model: ["1080p", "2K", "4K"]
+                                delegate: Rectangle {
+                                    required property string modelData
+                                    readonly property bool act: root.wpRes === modelData
+                                    width: wpRsTx.implicitWidth + 14; height: 26; radius: 9
+                                    color: act ? pal.accent : (wpRsMa.containsMouse ? pal.btnHover : pal.btnOff)
+                                    Text { id: wpRsTx; anchors.centerIn: parent; text: parent.modelData; color: parent.act ? "white" : pal.fg
+                                           font.family: root.fontForWeight(Font.Medium, pal.fam); font.pixelSize: 11; font.weight: Font.Medium }
+                                    MouseArea { id: wpRsMa; anchors.fill: parent; hoverEnabled: true; onClicked: root.wpRes = parent.modelData }
+                                }
+                            }
+                        }
+                    }
+                    // ── right-click menu on a wallpaper (local addition) ──
+                    MouseArea {
+                        z: 59
+                        anchors.fill: parent
+                        visible: root.wpCtxPath !== ""
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        onPressed: root.wpCtxPath = ""
+                    }
+                    Rectangle {
+                        id: wpCtx
+                        z: 60
+                        visible: root.wpCtxPath !== "" && !root.wpOnline
+                        width: 190
+                        height: wpCtxCol.height + 10
+                        x: Math.min(root.wpCtxX, parent.width - width - 8)
+                        y: Math.min(root.wpCtxY, parent.height - height - 8)
+                        radius: 12
+                        color: pal.card
+                        border.width: 1; border.color: pal.cardBorder
+                        Column {
+                            id: wpCtxCol
+                            x: 5; y: 5
+                            width: parent.width - 10
+                            Repeater {
+                                model: [{ id: "set", t: I18n.tr("Set as Wallpaper") }, { id: "trash", t: I18n.tr("Move to Trash") }]
+                                delegate: Rectangle {
+                                    id: wci
+                                    required property var modelData
+                                    width: wpCtxCol.width; height: 30; radius: 8
+                                    color: wciMa.containsMouse ? (modelData.id === "trash" ? "#ff453a" : pal.accent) : "transparent"
+                                    Text {
+                                        x: 10; anchors.verticalCenter: parent.verticalCenter
+                                        text: wci.modelData.t
+                                        color: wciMa.containsMouse ? "white" : (wci.modelData.id === "trash" ? "#ff453a" : pal.fg)
+                                        font.family: root.fontForWeight(Font.Normal, pal.fam); font.pixelSize: 13
+                                    }
+                                    MouseArea {
+                                        id: wciMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        onClicked: {
+                                            var path = root.wpCtxPath;
+                                            root.wpCtxPath = "";
+                                            if (wci.modelData.id === "set") { root.wpApply(path); root.wpOpen = false; }
+                                            else root.wpTrash(path);
+                                            wpGrid.forceActiveFocus();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // ── Filters popover (local addition): everything behind one button ──
+                    MouseArea {                 // click outside the popover closes it
+                        z: 49
+                        anchors.fill: parent
+                        visible: wpFiltPop.visible
+                        onPressed: root.wpFiltOpen = false
+                    }
+                    Rectangle {
+                        id: wpFiltPop
+                        z: 50
+                        visible: root.wpOnline && root.wpFiltOpen
+                        width: Math.min(470, parent.width - 44)
+                        height: wpFiltCol.height + 24
+                        x: parent.width - 22 - width
+                        y: 88
+                        radius: 16
+                        color: pal.card
+                        border.width: 1; border.color: pal.cardBorder
+                        MouseArea { anchors.fill: parent }          // clicks inside do not fall through
+                        Column {
+                            id: wpFiltCol
+                            x: 14; y: 12
+                            width: parent.width - 28
+                            spacing: 10
+                            // resolution (sources that have it)
+                            Row {
+                                visible: root.wpProvRes
+                                spacing: 3
+                                Text { width: 84; text: I18n.tr("Resolution"); color: pal.fg3; anchors.verticalCenter: parent.verticalCenter
+                                       font.family: root.fontForWeight(Font.Normal, pal.fam); font.pixelSize: 11 }
+                                Repeater {
+                                    model: ["1080p", "2K", "4K"]
+                                    delegate: Rectangle {
+                                        required property string modelData
+                                        readonly property bool act: root.wpRes === modelData
+                                        width: wpRs2Tx.implicitWidth + 14; height: 22; radius: 8
+                                        color: act ? pal.accent : (wpRs2Ma.containsMouse ? pal.btnHover : pal.btnOff)
+                                        Text { id: wpRs2Tx; anchors.centerIn: parent; text: parent.modelData; color: parent.act ? "white" : pal.fg
+                                               font.family: root.fontForWeight(Font.Medium, pal.fam); font.pixelSize: 11; font.weight: Font.Medium }
+                                        MouseArea { id: wpRs2Ma; anchors.fill: parent; hoverEnabled: true; onClicked: root.wpRes = parent.modelData }
+                                    }
+                                }
+                            }
+                        Repeater {
+                            model: root.wpCurDefs
+                            delegate: Row {
+                                id: fg
+                                required property var modelData
+                                visible: root.wpDefShown(modelData)
+                                spacing: 3
+                                width: wpFiltCol.width
+                                Text { width: 84; text: I18n.tr(fg.modelData.t); color: pal.fg3; y: 4
+                                       font.family: root.fontForWeight(Font.Normal, pal.fam); font.pixelSize: 11 }
+                                Flow {
+                                width: parent.width - 87
+                                spacing: 3
+                                // one-of choices (text chips, or round colour swatches)
+                                Repeater {
+                                    model: fg.modelData.opts || []
+                                    delegate: Rectangle {
+                                        id: fc
+                                        required property var modelData
+                                        readonly property bool act: String(root.wpF(fg.modelData.k, fg.modelData.def)) === modelData[0]
+                                        readonly property bool sw: !!fg.modelData.swatch && modelData[2] !== ""
+                                        width: sw ? 22 : fcTx.implicitWidth + 14; height: 22; radius: sw ? 11 : 8
+                                        color: sw ? modelData[2] : (act ? pal.accent : (fcMa.containsMouse ? pal.btnHover : pal.btnOff))
+                                        border.width: sw ? (act ? 2.5 : 1) : 0
+                                        border.color: act ? pal.accent : Qt.rgba(0.5, 0.5, 0.5, 0.5)
+                                        Text { id: fcTx; visible: !fc.sw; anchors.centerIn: parent; text: I18n.tr(fc.modelData[1]); color: fc.act ? "white" : pal.fg
+                                               font.family: root.fontForWeight(Font.Medium, pal.fam); font.pixelSize: 11; font.weight: Font.Medium }
+                                        MouseArea { id: fcMa; anchors.fill: parent; hoverEnabled: true; onClicked: root.wpSetF(fg.modelData.k, fc.modelData[0]) }
+                                    }
+                                }
+                                // on/off toggles stored as a bit string (Wallhaven categories / purity)
+                                Repeater {
+                                    model: fg.modelData.bits || []
+                                    delegate: Rectangle {
+                                        id: fb
+                                        required property var modelData
+                                        required property int index
+                                        readonly property bool act: String(root.wpF(fg.modelData.k, fg.modelData.def)).charAt(index) === "1"
+                                        width: fbTx.implicitWidth + 14; height: 22; radius: 8
+                                        color: act ? pal.accent : (fbMa.containsMouse ? pal.btnHover : pal.btnOff)
+                                        Text { id: fbTx; anchors.centerIn: parent; text: I18n.tr(fb.modelData); color: fb.act ? "white" : pal.fg
+                                               font.family: root.fontForWeight(Font.Medium, pal.fam); font.pixelSize: 11; font.weight: Font.Medium }
+                                        MouseArea { id: fbMa; anchors.fill: parent; hoverEnabled: true; onClicked: root.wpFlipBit(fg.modelData.k, fg.modelData.def, fb.index) }
+                                    }
+                                }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            visible: root.wpFiltCount > 0
+                            anchors.right: parent.right
+                            width: wpResetTx.implicitWidth + 14; height: 22; radius: 8
+                            color: wpResetMa.containsMouse ? pal.btnHover : "transparent"
+                            border.width: 1; border.color: pal.tileBorder
+                            Text { id: wpResetTx; anchors.centerIn: parent; text: I18n.tr("Reset"); color: pal.fg2
+                                   font.family: root.fontForWeight(Font.Medium, pal.fam); font.pixelSize: 11 }
+                            MouseArea { id: wpResetMa; anchors.fill: parent; hoverEnabled: true; onClicked: root.wpFiltReset() }
+                        }
+                        }
+                    }
+                    GridView {
+                        id: wpOnGrid
+                        visible: root.wpOnline
+                        opacity: root.wpOnBusy ? 0.45 : 1
+                        Behavior on opacity { NumberAnimation { duration: 150 } }
+                        readonly property real gridTop: 94
+                        x: 16; y: gridTop
+                        width: parent.width - 32; height: parent.height - gridTop - 30
+                        clip: true
+                        // a 4 × 4 page that exactly fills the space (local change): no scrolling
+                        cellWidth: width / 4
+                        cellHeight: height / 4
+                        interactive: false
+                        model: root.wpOnItems
+                        currentIndex: 0
+                        keyNavigationEnabled: true
+                        highlightMoveDuration: 0
+                        // near the bottom: fetch the next page
+                        onModelChanged: { currentIndex = 0; positionViewAtBeginning(); }
+                        Keys.onPressed: event => {
+                            var ok = currentIndex >= 0 && currentIndex < root.wpOnItems.length;
+                            if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && ok) { root.wpDownload(root.wpOnItems[currentIndex], true); event.accepted = true; }
+                            else if (event.key === Qt.Key_D && ok) { root.wpDownload(root.wpOnItems[currentIndex], false); event.accepted = true; }
+                            else if (event.key === Qt.Key_PageDown || event.key === Qt.Key_BracketRight) { root.wpOnGo(root.wpOnPage + 1); event.accepted = true; }
+                            else if (event.key === Qt.Key_PageUp || event.key === Qt.Key_BracketLeft) { root.wpOnGo(root.wpOnPage - 1); event.accepted = true; }
+                            else if (event.key === Qt.Key_Tab) { root.wpOnline = false; wpGrid.forceActiveFocus(); event.accepted = true; }
+                            else if (event.key === Qt.Key_Escape) { if (root.wpFiltOpen) root.wpFiltOpen = false; else root.wpOpen = false; event.accepted = true; }
+                            else if (event.key === Qt.Key_Slash) { wpOnSearchIn.forceActiveFocus(); event.accepted = true; }
+                        }
+                        delegate: Item {
+                            id: oc
+                            required property int index
+                            required property var modelData
+                            width: wpOnGrid.cellWidth; height: wpOnGrid.cellHeight
+                            readonly property bool sel: wpOnGrid.currentIndex === index && wpOnGrid.activeFocus
+                            readonly property string dl: root.wpDl[root.wpDlKey(modelData)] || ""
+                            Item {
+                                anchors.fill: parent
+                                anchors.margins: 5
+                                Item {
+                                    id: ocMask
+                                    anchors.fill: parent
+                                    visible: false
+                                    layer.enabled: true
+                                    Rectangle { anchors.fill: parent; radius: 12; color: "black" }
+                                }
+                                Item {
+                                    anchors.fill: parent
+                                    layer.enabled: true
+                                    layer.smooth: true
+                                    layer.effect: MultiEffect { maskEnabled: true; maskSource: ocMask; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
+                                    Rectangle { anchors.fill: parent; color: pal.btnOff }
+                                    Image {
+                                        anchors.fill: parent
+                                        source: oc.modelData.thumb
+                                        sourceSize.width: 420
+                                        fillMode: Image.PreserveAspectCrop
+                                        asynchronous: true
+                                        cache: true
+                                        smooth: true
+                                    }
+                                    Rectangle {
+                                        anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+                                        height: 26
+                                        color: Qt.rgba(0, 0, 0, 0.5)
+                                        opacity: (oc.sel || ocMa.containsMouse || ocDlMa.containsMouse) ? 1 : 0
+                                        Behavior on opacity { NumberAnimation { duration: 120 } }
+                                        Text {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 10; anchors.rightMargin: 10
+                                            verticalAlignment: Text.AlignVCenter
+                                            elide: Text.ElideRight
+                                            text: (oc.modelData.w > 0 ? oc.modelData.w + "\u00d7" + oc.modelData.h + "  " : "")
+                                                  + (oc.modelData.title || "") + (oc.modelData.author ? "  \u00b7  " + oc.modelData.author : "")
+                                            color: "white"
+                                            font.family: root.fontForWeight(Font.Normal, pal.fam); font.pixelSize: 11
+                                        }
+                                    }
+                                    Rectangle {       // downloading veil
+                                        anchors.fill: parent
+                                        color: Qt.rgba(0, 0, 0, 0.45)
+                                        visible: oc.dl === "busy"
+                                        Text { anchors.centerIn: parent; text: I18n.tr("Downloading\u2026"); color: "white"
+                                               font.family: root.fontForWeight(Font.DemiBold, pal.fam); font.pixelSize: 12; font.weight: Font.DemiBold }
+                                    }
+                                }
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 12
+                                    color: "transparent"
+                                    border.width: oc.sel ? 3 : 0
+                                    border.color: pal.accent
+                                }
+                                MouseArea {
+                                    id: ocMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    onPositionChanged: wpOnGrid.currentIndex = oc.index
+                                    onClicked: root.wpDownload(oc.modelData, true)
+                                }
+                                // ↓ download only (no mark for downloaded ones — user's choice; a failed download still shows "!")
+                                Rectangle {
+                                    anchors.right: parent.right; anchors.top: parent.top
+                                    anchors.margins: 7
+                                    width: 26; height: 26; radius: 13
+                                    visible: oc.dl === "fail" || ocMa.containsMouse || ocDlMa.containsMouse || oc.sel
+                                    color: oc.dl === "fail" ? "#ff453a" : Qt.rgba(0, 0, 0, ocDlMa.containsMouse ? 0.62 : 0.45)
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: oc.dl === "fail" ? "!" : "\u2193"
+                                        color: "white"
+                                        font.family: Fonts.forWeight(Font.DemiBold, pal.fam); font.pixelSize: 14; font.weight: Font.DemiBold
+                                    }
+                                    MouseArea { id: ocDlMa; anchors.fill: parent; hoverEnabled: true; onClicked: root.wpDownload(oc.modelData, false) }
+                                }
+                            }
+                        }
+                    }
+                    Text {          // status line under the online grid
+                        visible: root.wpOnline
+                        x: 22; y: parent.height - 26
+                        width: parent.width - 44 - wpPager.width - 12; height: 20
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideMiddle
+                        text: (root.wpOnBusy ? I18n.tr("Loading\u2026  \u00b7  ") : "")
+                              + I18n.tr("click: download + apply  \u00b7  \u2193 / D: download only  \u00b7  saved to ") + root.wpDirEff
+                        color: pal.fg3
+                        font.family: root.fontForWeight(Font.Normal, pal.fam); font.pixelSize: 11
+                    }
+                    // pager (local change): ‹ Page N of M ›  — also PageUp / PageDown or [ ]
+                    Row {
+                        id: wpPager
+                        visible: root.wpOnline && root.wpOnPages > 0
+                        anchors.right: parent.right; anchors.rightMargin: 22
+                        y: parent.height - 28
+                        spacing: 6
+                        Repeater {
+                            model: [{ d: -1, t: "\u2039" }, { d: 0, t: "" }, { d: 1, t: "\u203a" }]
+                            delegate: Rectangle {
+                                id: pgb
+                                required property var modelData
+                                readonly property bool isLabel: modelData.d === 0
+                                readonly property bool can: !root.wpOnBusy && (modelData.d < 0 ? root.wpOnPage > 1 : root.wpOnPage < root.wpOnPages)
+                                width: isLabel ? pgTx.implicitWidth + 8 : 26; height: 24; radius: 8
+                                color: isLabel ? "transparent" : (pgMa.containsMouse && can ? pal.btnHover : pal.btnOff)
+                                opacity: isLabel || can ? 1 : 0.4
+                                Text {
+                                    id: pgTx
+                                    anchors.centerIn: parent
+                                    text: pgb.isLabel ? I18n.tr("Page ") + root.wpOnPage + I18n.tr(" of ") + root.wpOnPages : pgb.modelData.t
+                                    color: pgb.isLabel ? pal.fg2 : pal.fg
+                                    font.family: root.fontForWeight(Font.Medium, pal.fam); font.pixelSize: pgb.isLabel ? 11 : 16; font.weight: Font.Medium
+                                }
+                                MouseArea { id: pgMa; anchors.fill: parent; enabled: !pgb.isLabel; hoverEnabled: true
+                                            onClicked: if (pgb.can) root.wpOnGo(root.wpOnPage + pgb.modelData.d) }
+                            }
+                        }
+                    }
+                    Column {        // empty / error / API key
+                        visible: root.wpOnline && root.wpOnItems.length === 0 && !root.wpOnBusy
+                        anchors.centerIn: parent
+                        width: parent.width - 120
+                        spacing: 12
+                        Text {
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.WordWrap
+                            text: root.wpOnNoKey !== ""
+                                  ? (root.wpOnNoKey === "wallhaven"
+                                     ? I18n.tr("NSFW on Wallhaven needs your API key (wallhaven.cc \u2192 Settings \u2192 Account). Paste it below and press Enter, or turn NSFW off in Filters.")
+                                     : root.wpOnNoKey === "unsplash"
+                                     ? I18n.tr("Unsplash needs a free API key (Access Key) from unsplash.com/developers. Paste it below and press Enter.")
+                                     : I18n.tr("Pexels needs a free API key from pexels.com/api. Paste it below and press Enter."))
+                                  : root.wpOnErr !== "" ? I18n.tr("Search failed: ") + root.wpOnErr
+                                  : I18n.tr("Nothing found. Try other words or another source.")
+                            color: pal.fg2
+                            font.family: root.fontForWeight(Font.Normal, pal.fam); font.pixelSize: 13
+                        }
+                        Rectangle {
+                            visible: root.wpOnNoKey !== ""
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            width: Math.min(420, parent.width); height: 30; radius: 10
+                            color: pal.tile
+                            border.width: 1; border.color: wpKeyIn.activeFocus ? pal.accent : pal.tileBorder
+                            TextInput {
+                                id: wpKeyIn
+                                anchors.fill: parent
+                                anchors.leftMargin: 10; anchors.rightMargin: 10
+                                verticalAlignment: TextInput.AlignVCenter
+                                clip: true
+                                color: pal.fg
+                                echoMode: TextInput.Password
+                                font.family: root.fontForWeight(Font.Normal, pal.fam); font.pixelSize: 12
+                                onAccepted: { root.wpSetKey(root.wpOnNoKey, text); text = ""; }
+                            }
+                        }
                     }
                 }
             }
@@ -9793,7 +10689,11 @@ Scope {
                     Timer {
                         id: spFocusTimer
                         interval: 60
-                        onTriggered: (ui.spMode === "apps" ? appsInput : (ui.spMode === "clip" ? clipInput : (ui.spMode === "emoji" ? emojiInput : spInput))).forceActiveFocus()
+                        onTriggered: {
+                            (ui.spMode === "apps" ? appsInput : (ui.spMode === "clip" ? clipInput : (ui.spMode === "emoji" ? emojiInput : spInput))).forceActiveFocus();
+                            if (root.spotSeed !== "" && ui.spMode === "home" && ui.pop === "spot") { spInput.text = root.spotSeed + spInput.text; spInput.cursorPosition = spInput.text.length; }
+                            root.spotSeed = "";
+                        }
                     }
 
                     // ── search pill + the five round buttons ──
@@ -9956,7 +10856,7 @@ Scope {
                         visible: opacity > 0
                         Behavior on opacity { NumberAnimation { duration: root.reduceMotion ? 0 : 160; easing.type: Easing.OutCubic } }
                         // file search shows 5 rows at a time; more results scroll
-                        readonly property int maxRows: /^(file|find)\s+/i.test(ui.spQuery) ? 5 : 99
+                        readonly property int maxRows: 8                       // more results scroll
                         height: listTop + Math.min(items.length > 0 ? items.length : keep, maxRows) * 46 + pad
                         // expands / contracts downward only: the pill above never moves
                         Behavior on height { NumberAnimation { duration: root.reduceMotion ? 0 : 220; easing.type: Easing.OutCubic } }
@@ -10058,9 +10958,11 @@ Scope {
                                         font.family: root.fontForWeight(Font.Normal, panelPal.fam); font.pixelSize: rr.twoLine ? 11 : 12
                                     }
                                     MouseArea {
+                                        id: spRrMa
                                         anchors.fill: parent
                                         hoverEnabled: true
-                                        onEntered: { if (ui.spSel !== rr.index) { ui.spHover = true; ui.spSel = rr.index; } }
+                                        onEntered: ui.spHoverPick(spRrMa, rr.index)
+                                        onPositionChanged: ui.spHoverPick(spRrMa, rr.index)
                                         onClicked: ui.spActivate(rr.index)
                                     }
                                 }
@@ -10249,14 +11151,15 @@ Scope {
                                     kind: "return"; color: "white"
                                 }
                                 MouseArea {
+                                    id: spCrMa
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     property point press: Qt.point(0, 0)
                                     property bool dragged: false
-                                    onEntered: { if (ui.spSel !== cr.index) { ui.spHover = true; ui.spSel = cr.index; } }
+                                    onEntered: ui.spHoverPick(spCrMa, cr.index)
                                     onPressed: mouse => { press = mapToItem(spotRoot, mouse.x, mouse.y); dragged = false; }
                                     onPositionChanged: mouse => {
-                                        if (!pressed) return;
+                                        if (!pressed) { ui.spHoverPick(spCrMa, cr.index); return; }
                                         var p = mapToItem(spotRoot, mouse.x, mouse.y);
                                         if (!dragged && Math.abs(p.x - press.x) + Math.abs(p.y - press.y) > 14) { dragged = true; clipGhost.start(cr.modelData); }
                                         if (dragged) { clipGhost.px = p.x; clipGhost.py = p.y; }
@@ -10488,9 +11391,11 @@ Scope {
                                     font.family: root.emojiFont; font.pixelSize: 36
                                 }
                                 MouseArea {
+                                    id: spEcMa
                                     anchors.fill: parent
                                     hoverEnabled: true
-                                    onEntered: { if (ui.spSel !== ec.index) { ui.spHover = true; ui.spSel = ec.index; } }
+                                    onEntered: ui.spHoverPick(spEcMa, ec.index)
+                                    onPositionChanged: ui.spHoverPick(spEcMa, ec.index)
                                     onClicked: { ui.pop = ""; root.emojiPick(ec.modelData); }
                                 }
                             }

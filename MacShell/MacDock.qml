@@ -206,6 +206,7 @@ Scope {
     property bool showIndicators: true   // dots under running apps
     property bool bounceOnLaunch: true
     property bool showThumbs: true       // open windows get a live preview cell next to the Trash
+    property bool showRunningApps: true  // unpinned open apps get their own icon section; off (with previews on): only their window previews are shown
     property bool windowCapture: true    // live window capture for those previews (off: the cells show the app icon, nothing is captured). Liquid Glass is not affected
     property int hideDelay: 450          // ms before the dock hides after the pointer leaves
     readonly property var accentChoices: [
@@ -613,6 +614,16 @@ Scope {
                     }
                 }
             }
+            // icons & cursor (a pointer arrow)
+            Canvas {
+                visible: gl.kind === "cursor"; anchors.fill: parent
+                onPaint: {
+                    var c = getContext("2d"); c.reset();
+                    c.fillStyle = "white"; c.strokeStyle = gl.c2; c.lineWidth = 0.8; c.lineJoin = "round";
+                    c.beginPath(); c.moveTo(4, 1.5); c.lineTo(4, 13.5); c.lineTo(6.9, 10.8); c.lineTo(8.9, 14.8); c.lineTo(10.7, 13.9);
+                    c.lineTo(8.8, 10); c.lineTo(12.6, 10); c.closePath(); c.fill(); c.stroke();
+                }
+            }
             // about
             Item {
                 visible: gl.kind === "about"; anchors.fill: parent
@@ -686,11 +697,12 @@ Scope {
             // 2 · System
             { id: "general",    sec: 2, name: "General",         glyph: "behavior", c1: "#8E8E93", c2: "#636366", keys: "language shell enable disable dock menu bar panel show hide off on" },
             { id: "appearance", sec: 2, name: "Appearance",      glyph: "appearance", c1: "#3A3A3C", c2: "#1C1C1E", keys: "theme dark light auto mode accent color glass liquid apple style blur font spotlight top bar menus" },
+            { id: "iconscursor", sec: 2, name: "Icons & Cursor", glyph: "cursor", c1: "#5E5CE6", c2: "#3634A3", keys: "icons icon theme cursor pointer mouse size kde store whitesur papirus bibata breeze" },
             { id: "wallpaper",  sec: 2, name: "Wallpaper",       glyph: "wallpaper", c1: "#5AC8FA", c2: "#007AFF", keys: "wallpaper background picture image video animated live motion desktop dynamic" },
             { id: "displays",   sec: 2, name: "Displays",        wg: "sun",        c1: "#3D9BFF", c2: "#0A6CFF", keys: "brightness night shift monitor resolution refresh scale" },
             { id: "battery",    sec: 2, name: "Battery",         wg: "bolt",       c1: "#4CD964", c2: "#28A745", keys: "power energy charge profile performance game mode gaming fullscreen" },
             // 3 · Desktop
-            { id: "dock",       sec: 3, name: "Desktop & Dock",  glyph: "dock",     c1: "#2C2C2E", c2: "#1C1C1E", keys: "size icon magnification zoom spacing margin distance corner radius round square edge hide auto labels indicators bounce trash monitor preview app switcher alt tab" },
+            { id: "dock",       sec: 3, name: "Desktop & Dock",  glyph: "dock",     c1: "#2C2C2E", c2: "#1C1C1E", keys: "size icon magnification zoom spacing margin distance corner radius round square edge hide auto labels indicators bounce trash monitor preview open running apps app switcher alt tab" },
             { id: "menubar",    sec: 3, name: "Menu Bar",        glyph: "menubar",  c1: "#3D9BFF", c2: "#0A6CFF", keys: "panel bar height clock date seconds 24 hour battery tray search spotlight week monday style liquid bluetooth screenshots" },
             { id: "controlcenter", sec: 3, name: "Control Center", wg: "cc",       c1: "#8E8E93", c2: "#636366", keys: "modules tiles controls" },
             { id: "widgets",    sec: 3, name: "Widgets",         glyph: "widgets",  c1: "#FF9F0A", c2: "#FF7A00", keys: "desktop widgets weather clock calendar player image photo add remove arrange edit size temperature fahrenheit celsius city location" },
@@ -1437,7 +1449,7 @@ Scope {
                         general: paneGeneral, appearance: paneAppearance, controlcenter: paneCC, dock: paneDesktopDock,
                         displays: paneDisplays, menubar: paneMenuBar, wallpaper: paneWallpaper,
                         notifications: paneNotif, sound: paneSound, focus: paneFocus,
-                        widgets: paneWidgets, lockscreen: paneLock, users: paneUsers, keyboard: paneKeyboard, mouse: paneMouse, trackpad: paneTrackpad,
+                        widgets: paneWidgets, iconscursor: paneIconsCursor, lockscreen: paneLock, users: paneUsers, keyboard: paneKeyboard, mouse: paneMouse, trackpad: paneTrackpad,
                         apps: paneApps, about: paneAbout
                     })[prefsWindow.panes[prefsWindow.cur].id]
                     onLoaded: fadeIn.restart()
@@ -1639,10 +1651,10 @@ Scope {
                     SRow {
                         t: pal
                         title: I18n.tr("Menu Bar logo")
-                        subtitle: I18n.tr("Choose the Arch mark, Apple logo, or a custom image")
+                        subtitle: I18n.tr("Choose the Arch mark, the MacShell mark, or a custom image")
                         SSegmented {
                             t: pal
-                            model: ["Arch", "Apple", "Custom"]
+                            model: ["Arch", "MacShell", "Custom"]
                             segWidth: 68
                             current: !root.bar || root.bar.barLogoMode === "arch" ? 0 : (root.bar.barLogoMode === "apple" ? 1 : 2)
                             onPicked: i => {
@@ -1818,6 +1830,10 @@ Scope {
                         t: pal; title: I18n.tr("Bluetooth")
                         subtitle: I18n.tr("Show the Bluetooth status icon, even while Bluetooth is off")
                         SSwitch { t: pal; checked: root.bar ? root.bar.barWidgetEnabled("bluetooth") : true; onToggled: v => { if (root.bar) root.bar.setBarWidget("bluetooth", v); } }
+                    }
+                    SRow {
+                        t: pal; title: I18n.tr("System updates")
+                        SSwitch { t: pal; checked: root.bar ? root.bar.barWidgetEnabled("updates") : true; onToggled: v => { if (root.bar) root.bar.setBarWidget("updates", v); } }
                     }
                     SRow {
                         t: pal; title: I18n.tr("Keyboard layout")
@@ -2452,6 +2468,13 @@ Scope {
                     }
                     SRow {
                         t: pal
+                        title: I18n.tr("Show open apps")
+                        subtitle: I18n.tr("Open apps that aren't kept in the Dock get their own icon. Turn off to see only their window previews")
+                        opacity: root.showThumbs ? 1 : 0.45
+                        SSwitch { t: pal; enabled: root.showThumbs; checked: root.showRunningApps; onToggled: v => root.showRunningApps = v }
+                    }
+                    SRow {
+                        t: pal
                         title: I18n.tr("Live window capture")
                         subtitle: I18n.tr("Capture open windows for the previews. Turn off and the previews show the app icon instead (Liquid Glass is not affected)")
                         SSwitch { t: pal; checked: root.windowCapture; onToggled: v => root.windowCapture = v }
@@ -2740,6 +2763,11 @@ Scope {
                             current: ["power-saver", "balanced", "performance"].indexOf(batPane.profile)
                             onPicked: i => { var p = ["power-saver", "balanced", "performance"][i]; Quickshell.execDetached(["powerprofilesctl", "set", p]); batPane.profile = p; }
                         }
+                    }
+                    SRow {
+                        t: pal; title: I18n.tr("Low battery warnings")
+                        subtitle: I18n.tr("Shows a popup at 20%, 10% and 5%")
+                        SSwitch { t: pal; checked: root.bar ? root.bar.batteryWarnings : true; onToggled: v => { if (root.bar) root.bar.batteryWarnings = v; } }
                     }
                 }
                 SLabel { t: pal; header: true; text: I18n.tr("Game Mode") }
@@ -3040,7 +3068,10 @@ Scope {
                     SRow {
                         t: pal
                         title: I18n.tr("Location")
-                        subtitle: I18n.tr("Automatic uses your IP address; or type a city name")
+                        subtitle: (wgPane.wdg && wgPane.wdg.locMode !== "city" && wgPane.wdg.wxSource !== "")
+                                  ? I18n.tr("Automatic: found by ") + wgPane.wdg.wxSource
+                                    + (wgPane.wdg.wxAccuracy > 0 ? " (\u00B1" + wgPane.wdg.wxAccuracy + " m)" : "")
+                                  : I18n.tr("Automatic uses nearby Wi-Fi networks, or your IP address; or type a city name")
                         SSegmented {
                             t: pal
                             model: ["Automatic", "City"]
@@ -3071,6 +3102,59 @@ Scope {
                                 font.pixelSize: 12
                                 text: wgPane.wdg ? wgPane.wdg.cityName : ""
                                 onEditingFinished: { if (wgPane.wdg) wgPane.wdg.cityName = text; }
+                            }
+                        }
+                    }
+                    // Google Geolocation API key (local addition): precise Wi-Fi positioning for the Weather widget
+                    SRow {
+                        t: pal
+                        visible: !wgPane.wdg || wgPane.wdg.locMode !== "city"
+                        title: I18n.tr("Google location key")
+                        subtitle: gkey.saved ? I18n.tr("Saved. Paste a new key to replace it, or clear the field to remove it.")
+                                             : I18n.tr("Optional: a Google Geolocation API key for street-level accuracy")
+                        Rectangle {
+                            width: 210; height: 26; radius: 6
+                            color: pal.ctrl
+                            border.width: 1
+                            border.color: pal.cardBorder
+                            TextInput {
+                                id: gkey
+                                property bool saved: false
+                                anchors.fill: parent
+                                anchors.leftMargin: 8; anchors.rightMargin: 8
+                                verticalAlignment: TextInput.AlignVCenter
+                                clip: true
+                                selectByMouse: true
+                                echoMode: TextInput.Password
+                                color: pal.text
+                                selectionColor: pal.accent
+                                font.family: root.fontForWeight(Font.Normal, pal.fam)
+                                font.pixelSize: 12
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: gkey.text === ""
+                                    text: gkey.saved ? "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022" : "AIza\u2026"
+                                    color: pal.text3
+                                    font: gkey.font
+                                }
+                                Component.onCompleted: gkeyCheck.running = true
+                                onEditingFinished: {
+                                    if (text === "" && !gkey.saved) return;
+                                    gkeySave.environment = ({ MS_GKEY: text.trim() });
+                                    gkeySave.running = true;
+                                }
+                                Process {
+                                    id: gkeyCheck
+                                    command: ["sh", "-c", "test -s \"$HOME/.config/macshell/google-geolocation.key\""]
+                                    onExited: (code) => gkey.saved = (code === 0)
+                                }
+                                // the key goes through the environment (not the command line) into a file only you can read
+                                Process {
+                                    id: gkeySave
+                                    command: ["sh", "-c", "umask 077; mkdir -p \"$HOME/.config/macshell\"; f=\"$HOME/.config/macshell/google-geolocation.key\"; "
+                                              + "if [ -n \"$MS_GKEY\" ]; then printf '%s\\n' \"$MS_GKEY\" > \"$f\"; else rm -f \"$f\"; fi"]
+                                    onExited: { gkey.text = ""; gkeyCheck.running = true; if (wgPane.wdg) wgPane.wdg.refreshSoon(); }
+                                }
                             }
                         }
                     }
@@ -3656,6 +3740,283 @@ Scope {
             }
         }
 
+        // ── Icons & Cursor (local addition: ~/.local/bin/macshell-theme does the work) ──
+        Component {
+            id: paneIconsCursor
+            Column {
+                id: icPane
+                spacing: 10
+                property var icons: []
+                property var cursors: []
+                property string curIcons: ""
+                property string curCursor: ""
+                property int curSize: 24
+                property string busy: ""            // "icons" | "cursor" while applying
+                property string status: ""
+                property var pack: ({})
+                readonly property var sizes: [24, 32, 40, 48]
+                function setPack(k, v) {
+                    if (pack[k] === v) return;
+                    var o = Object.assign({}, pack); o[k] = v; pack = o;
+                    status = I18n.tr("Rebuilding MacShell Mix…");
+                    packProc.command = [Quickshell.env("HOME") + "/.local/bin/macshell-theme", "pack", "set", k, v];
+                    packProc.running = true;
+                }
+                function refresh() { if (!icList.running) icList.running = true; }
+                function applyIcons(n) {
+                    if (busy !== "" || n === curIcons) return;
+                    busy = "icons"; curIcons = n;
+                    status = I18n.tr("Applying icons…");
+                    icApply.command = [Quickshell.env("HOME") + "/.local/bin/macshell-theme", "icons", n];
+                    icApply.running = true;
+                }
+                function applyCursor(n, sz) {
+                    if (busy !== "") return;
+                    busy = "cursor"; curCursor = n; curSize = sz;
+                    status = I18n.tr("Applying pointer…");
+                    icApply.command = [Quickshell.env("HOME") + "/.local/bin/macshell-theme", "cursor", n, String(sz)];
+                    icApply.running = true;
+                }
+                Component.onCompleted: { refresh(); packRead.running = true; }
+                Process {
+                    id: icList
+                    command: [Quickshell.env("HOME") + "/.local/bin/macshell-theme", "list"]
+                    stdout: StdioCollector {
+                        onStreamFinished: {
+                            try {
+                                var o = JSON.parse(text);
+                                icPane.icons = o.icons; icPane.cursors = o.cursors;
+                                icPane.curIcons = o.current.icons; icPane.curCursor = o.current.cursor; icPane.curSize = o.current.size;
+                            } catch (e) { icPane.status = I18n.tr("Could not read the installed themes."); }
+                        }
+                    }
+                }
+                Process {
+                    id: icApply
+                    onExited: (code) => {
+                        icPane.status = code === 0 ? (icPane.busy === "icons" ? I18n.tr("Icons applied.") : I18n.tr("Pointer applied everywhere."))
+                                                   : I18n.tr("Something went wrong while applying.");
+                        icPane.busy = "";
+                    }
+                }
+                Process { id: icStore; onExited: icPane.refresh() }
+                Process {
+                    id: packRead
+                    command: [Quickshell.env("HOME") + "/.local/bin/macshell-theme", "pack"]
+                    stdout: StdioCollector { onStreamFinished: { try { icPane.pack = JSON.parse(text); } catch (e) { } } }
+                }
+                Process {
+                    id: packProc
+                    onExited: (code) => {
+                        icPane.status = code === 0 ? I18n.tr("MacShell Mix rebuilt.") : I18n.tr("Could not rebuild MacShell Mix.");
+                        icPane.refresh(); packRead.running = true;
+                    }
+                }
+
+                // ── icon themes ──
+                SLabel { t: pal; header: true; text: I18n.tr("Icons") }
+                SCard {
+                    t: pal
+                    Flow {
+                        id: icFlow
+                        width: parent.width
+                        padding: 10
+                        spacing: 8
+                        readonly property real tileW: Math.floor((width - 20 - 16) / 3)
+                        Repeater {
+                            model: icPane.icons
+                            delegate: Item {
+                                id: it
+                                required property var modelData
+                                readonly property bool cur: modelData.name === icPane.curIcons
+                                width: icFlow.tileW; height: 92
+                                Rectangle {
+                                    anchors.fill: parent; radius: 12
+                                    color: itMa.containsMouse ? pal.ctrlSel : pal.ctrl
+                                    border.width: it.cur ? 2.5 : 1
+                                    border.color: it.cur ? pal.accent : pal.cardBorder
+                                    Behavior on color { ColorAnimation { duration: 120 } }
+                                }
+                                Row {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    y: 12
+                                    spacing: 6
+                                    Repeater {
+                                        model: it.modelData.preview.slice(0, 4)
+                                        Image {
+                                            required property var modelData
+                                            width: 34; height: 34
+                                            source: modelData !== "" ? "file://" + modelData : ""
+                                            sourceSize: Qt.size(68, 68)
+                                            fillMode: Image.PreserveAspectFit
+                                            asynchronous: true; smooth: true; mipmap: true
+                                        }
+                                    }
+                                }
+                                Text {
+                                    x: 8; width: parent.width - 16; y: 56
+                                    horizontalAlignment: Text.AlignHCenter
+                                    elide: Text.ElideRight
+                                    text: it.modelData.title
+                                    color: pal.text; font.family: root.fontForWeight(it.cur ? Font.DemiBold : Font.Normal, pal.fam); font.pixelSize: 12
+                                    font.weight: it.cur ? Font.DemiBold : Font.Normal
+                                }
+                                Text {
+                                    x: 8; width: parent.width - 16; y: 72
+                                    horizontalAlignment: Text.AlignHCenter
+                                    elide: Text.ElideRight
+                                    text: it.modelData.user ? I18n.tr("Installed by you") : I18n.tr("System")
+                                    color: pal.text3; font.family: root.fontForWeight(Font.Normal, pal.fam); font.pixelSize: 10
+                                }
+                                MouseArea {
+                                    id: itMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: icPane.applyIcons(it.modelData.name)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ── custom icon pack: Papirus with the chosen categories taken from WhiteSur ──
+                SLabel { t: pal; header: true; text: I18n.tr("Custom icon pack (MacShell Mix)") }
+                SCard {
+                    t: pal
+                    Repeater {
+                        model: [
+                            { key: "apple",   title: I18n.tr("Apple apps"),  sub: I18n.tr("Finder, App Store, System Settings, Terminal, Calculator, Calendar, Mail, Music, Photos, Preview… for the apps that do the same job, and the Trash") },
+                            { key: "folders", title: I18n.tr("Folders"),     sub: I18n.tr("Folders and places (Home, Documents, Downloads…)") },
+                            { key: "files",   title: I18n.tr("File types"),  sub: I18n.tr("Documents, pictures, archives and other files") },
+                            { key: "apps",    title: I18n.tr("Other apps"),  sub: I18n.tr("Every app that is not an Apple app (Firefox, Steam, Discord…)") },
+                            { key: "devices", title: I18n.tr("Devices"),     sub: I18n.tr("Drives, USB sticks, phones, printers…") },
+                            { key: "symbols", title: I18n.tr("Symbols"),     sub: I18n.tr("Toolbar, menu and status icons inside apps") }
+                        ]
+                        delegate: SRow {
+                            id: packRow
+                            required property var modelData
+                            t: pal
+                            title: modelData.title
+                            subtitle: modelData.sub
+                            SSegmented {
+                                t: pal
+                                model: [icPane.pack.base || "Papirus", icPane.pack.mac || "WhiteSur"]
+                                segWidth: 84
+                                current: icPane.pack[packRow.modelData.key] === "mac" ? 1 : 0
+                                onPicked: i => icPane.setPack(packRow.modelData.key, i === 1 ? "mac" : "base")
+                            }
+                        }
+                    }
+                    SRow {
+                        t: pal
+                        title: icPane.curIcons === "MacShell-Mix" ? I18n.tr("MacShell Mix is in use") : I18n.tr("Use MacShell Mix")
+                        subtitle: I18n.tr("Changes above rebuild the pack and show up right away.")
+                        SButton {
+                            t: pal
+                            text: icPane.curIcons === "MacShell-Mix" ? I18n.tr("In use") : I18n.tr("Use")
+                            onClicked: icPane.applyIcons("MacShell-Mix")
+                        }
+                    }
+                }
+
+                // ── cursor themes ──
+                SLabel { t: pal; header: true; text: I18n.tr("Pointer") }
+                SCard {
+                    t: pal
+                    Flow {
+                        id: cuFlow
+                        width: parent.width
+                        padding: 10
+                        spacing: 8
+                        readonly property real tileW: Math.floor((width - 20 - 16) / 3)
+                        Repeater {
+                            model: icPane.cursors
+                            delegate: Item {
+                                id: ct
+                                required property var modelData
+                                readonly property bool cur: modelData.name === icPane.curCursor
+                                width: cuFlow.tileW; height: 84
+                                Rectangle {
+                                    anchors.fill: parent; radius: 12
+                                    color: ctMa.containsMouse ? pal.ctrlSel : pal.ctrl
+                                    border.width: ct.cur ? 2.5 : 1
+                                    border.color: ct.cur ? pal.accent : pal.cardBorder
+                                    Behavior on color { ColorAnimation { duration: 120 } }
+                                }
+                                Row {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    y: 10
+                                    spacing: 8
+                                    Repeater {
+                                        model: ct.modelData.preview
+                                        Image {
+                                            required property var modelData
+                                            width: 28; height: 28
+                                            source: modelData !== "" ? "file://" + modelData : ""
+                                            fillMode: Image.PreserveAspectFit
+                                            asynchronous: true; smooth: true; cache: false
+                                        }
+                                    }
+                                }
+                                Text {
+                                    x: 8; width: parent.width - 16; y: 46
+                                    horizontalAlignment: Text.AlignHCenter
+                                    elide: Text.ElideRight
+                                    text: ct.modelData.title
+                                    color: pal.text; font.family: root.fontForWeight(ct.cur ? Font.DemiBold : Font.Normal, pal.fam); font.pixelSize: 12
+                                    font.weight: ct.cur ? Font.DemiBold : Font.Normal
+                                }
+                                Text {
+                                    x: 8; width: parent.width - 16; y: 62
+                                    horizontalAlignment: Text.AlignHCenter
+                                    elide: Text.ElideRight
+                                    text: ct.modelData.user ? I18n.tr("Installed by you") : I18n.tr("System")
+                                    color: pal.text3; font.family: root.fontForWeight(Font.Normal, pal.fam); font.pixelSize: 10
+                                }
+                                MouseArea {
+                                    id: ctMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: icPane.applyCursor(ct.modelData.name, icPane.curSize)
+                                }
+                            }
+                        }
+                    }
+                    SRow {
+                        t: pal; title: I18n.tr("Pointer size")
+                        SSegmented {
+                            t: pal
+                            model: ["24", "32", "40", "48"]
+                            segWidth: 52
+                            current: Math.max(0, icPane.sizes.indexOf(icPane.curSize))
+                            onPicked: i => icPane.applyCursor(icPane.curCursor, icPane.sizes[i])
+                        }
+                    }
+                }
+
+                SCard {
+                    t: pal
+                    SRow {
+                        t: pal; title: I18n.tr("Get more themes")
+                        subtitle: I18n.tr("Opens the KDE Store. Themes you install show up here.")
+                        Row {
+                            spacing: 8
+                            SButton { t: pal; text: I18n.tr("Icons…"); onClicked: { icStore.command = ["knewstuff-dialog6", "icons.knsrc"]; icStore.running = true; } }
+                            SButton { t: pal; text: I18n.tr("Pointers…"); onClicked: { icStore.command = ["knewstuff-dialog6", "xcursor.knsrc"]; icStore.running = true; } }
+                            SButton { t: pal; text: I18n.tr("Refresh"); onClicked: icPane.refresh() }
+                        }
+                    }
+                }
+                SLabel {
+                    t: pal
+                    text: icPane.status !== "" ? icPane.status
+                        : I18n.tr("Applied to Hyprland, KDE / Qt apps, GTK apps and older X11 apps. Some apps that are already open only pick up new icons after a restart.")
+                }
+            }
+        }
+
         // ── Wallpaper ──
         Component {
             id: paneWallpaper
@@ -4031,7 +4392,7 @@ Scope {
                             y: 138
                             width: parent.width
                             horizontalAlignment: Text.AlignHCenter
-                            text: I18n.tr("Version 0.5.3 \u2022 Hyprland \u2022 Quickshell")
+                            text: I18n.tr("Version 0.5.3.1 \u2022 Hyprland \u2022 Quickshell")
                             color: pal.text2
                             font.family: root.fontForWeight(Font.Normal, pal.fam)
                             font.pixelSize: 12
@@ -4106,7 +4467,9 @@ Scope {
                             { img: "assets/credits/0-ss.jpg", name: "Rickky", gh: "0-ss",
                               role: "Owner — the menu bar, the Dock, the Liquid Glass the widgets and more... The one who actually knew what he was doing" },
                             { img: "assets/credits/vsoultann.png", name: "vSuol", gh: "vsoultann",
-                              role: "Contributors — improved the Settings app, and most of the bugs you would find" }
+                              role: "Contributors — improved the Settings app, and most of the bugs you would find" },
+                            { img: "assets/macshell-logo.png", name: "MelodiKnight", gh: "MelodiKnight",
+                              role: "MacShell Plus — this edition: workspace overview, icon themes, online wallpapers, desktop file handling and more" }
                         ]
                         delegate: Item {
                             id: cr
@@ -4164,7 +4527,7 @@ Scope {
                         Image {
                             anchors.horizontalCenter: parent.horizontalCenter; y: 16
                             width: 36; height: 36
-                            source: Qt.resolvedUrl(pal.dark ? "apple-logo-white.svg" : "apple-logo-black.svg")
+                            source: Qt.resolvedUrl(pal.dark ? "macshell-mark-white.svg" : "macshell-mark-black.svg")
                             sourceSize: Qt.size(72, 72); fillMode: Image.PreserveAspectFit; smooth: true
                         }
                         Text {
@@ -4279,17 +4642,18 @@ Scope {
         darkMode = true; appearanceMode = "dark"; glassOpacity = 0.42; glassBlur = 5; glassLiquid = 1.0; dockStyle = "blur"; accent = "#0a84ff"; fontFamily = "Open Runde";
         iconTint = false; iconTintColor = "#0a84ff"; iconTintStrength = 1.0;
         hideMode = "smart"; hideDelay = 450; monitor = "";
-        showTrash = true; showLabels = true; showIndicators = true; bounceOnLaunch = true; showThumbs = true; windowCapture = true; glassLive = true;
+        showTrash = true; showLabels = true; showIndicators = true; bounceOnLaunch = true; showThumbs = true; showRunningApps = true; windowCapture = true; glassLive = true;
     }
 
     // ── settings persistence (~/.config/macdock/settings.json) ──
     readonly property string settingsSig: [dockEnabled, settingsEnabled, desktopIcons, desktopIconSize, iconSize, magnification, magnificationEnabled, spacing, margin,
         cornerRadius, darkMode, appearanceMode, glassOpacity, glassBlur, glassLiquid, dockStyle, wallpaperPath, String(accent), fontFamily, hideMode, hideDelay, monitor,
-        showTrash, showLabels, showIndicators, bounceOnLaunch, showThumbs, windowCapture, glassLive, iconTint, iconTintColor, iconTintStrength].join("|")
+        showTrash, showLabels, showIndicators, bounceOnLaunch, showThumbs, showRunningApps, windowCapture, glassLive, iconTint, iconTintColor, iconTintStrength].join("|")
     property bool settingsReady: false
     onSettingsSigChanged: if (settingsReady) saveTimer.restart()
     onShowTrashChanged: { rebuild(); if (showTrash) trashCheck(); }
     onShowThumbsChanged: rebuild()
+    onShowRunningAppsChanged: rebuild()
     onWindowCaptureChanged: rebuild()
 
     function saveSettings() {
@@ -4301,7 +4665,7 @@ Scope {
             accent: String(accent), fontFamily: fontFamily,
             hideMode: hideMode, hideDelay: hideDelay, monitor: monitor,
             showTrash: showTrash, showLabels: showLabels, showIndicators: showIndicators,
-            bounceOnLaunch: bounceOnLaunch, showThumbs: showThumbs, windowCapture: windowCapture, glassLive: glassLive,
+            bounceOnLaunch: bounceOnLaunch, showThumbs: showThumbs, showRunningApps: showRunningApps, windowCapture: windowCapture, glassLive: glassLive,
             iconTint: iconTint, iconTintColor: iconTintColor, iconTintStrength: iconTintStrength
         };
         settingsStore.setText(JSON.stringify(o, null, 2));
@@ -4311,7 +4675,7 @@ Scope {
         if (!o || typeof o !== "object") return;
         var keys = ["dockEnabled", "settingsEnabled", "desktopIcons", "desktopIconSize", "iconSize", "magnification", "magnificationEnabled", "spacing", "margin", "cornerRadius",
                     "darkMode", "appearanceMode", "glassOpacity", "dockStyle", "wallpaperPath", "glassDebug", "glassRim", "glassGrain", "glassLiquid", "glassBlur", "accent", "fontFamily", "hideMode", "hideDelay", "monitor",
-                    "showTrash", "showLabels", "showIndicators", "bounceOnLaunch", "showThumbs", "windowCapture", "glassLive", "iconTint", "iconTintColor", "iconTintStrength"];
+                    "showTrash", "showLabels", "showIndicators", "bounceOnLaunch", "showThumbs", "showRunningApps", "windowCapture", "glassLive", "iconTint", "iconTintColor", "iconTintStrength"];
         for (var i = 0; i < keys.length; i++) {
             if (o[keys[i]] === undefined) continue;
             try { root[keys[i]] = o[keys[i]]; } catch (err) { }
@@ -4393,14 +4757,14 @@ Scope {
     }
 
     function iconSrc(icon) {
-        if (!icon) return Quickshell.iconPath("application-x-executable");
+        if (!icon) return Icons.path("application-x-executable");
         if (icon.charAt(0) === "/") return "file://" + icon;
-        return Quickshell.iconPath(icon, "application-x-executable");
+        return Icons.path(icon, "application-x-executable");
     }
     // icon of a dock cell; the Trash switches to the "full" icon while there is something in it
     function cellIconSrc(it) {
         if (it && it.special === "trash" && trashFull) {
-            var p = Quickshell.iconPath("user-trash-full", true);
+            var p = Icons.path("user-trash-full", true);
             if (p !== "") return p;
         }
         return iconSrc(it ? it.icon : "");
@@ -4530,6 +4894,44 @@ Scope {
         }
     }
 
+    // Clicking a notification (local addition): bring its app forward, or start it when it is not running.
+    // hints: names the notification gave for its app (desktop-entry hint, app name). Returns true when it found the app.
+    function openApp(hints) {
+        var keys = [];
+        for (var i = 0; i < hints.length; i++) {
+            var h = String(hints[i] || "").trim().replace(/\.desktop$/, "");
+            if (h === "") continue;
+            var k = keyOf(h);
+            if (keys.indexOf(k) < 0) keys.push(k);
+            if (keys.indexOf(h.toLowerCase()) < 0) keys.push(h.toLowerCase());
+        }
+        // a window that is already open: the one used last (the active one if any), on whatever workspace it is
+        for (var j = 0; j < keys.length; j++) {
+            var wins = windowsFor(keys[j]);
+            if (wins.length === 0) {
+                var tls = ToplevelManager.toplevels.values;
+                for (var t = 0; t < tls.length; t++)
+                    if (tls[t].appId && tls[t].appId.toLowerCase() === keys[j]) wins.push(tls[t]);
+            }
+            if (wins.length > 0) {
+                var pick = wins[wins.length - 1];
+                for (var w = 0; w < wins.length; w++) if (wins[w].activated) pick = wins[w];
+                pick.activate();
+                return true;
+            }
+        }
+        // not running: start it (only for a real app with a desktop entry)
+        for (var m = 0; m < hints.length; m++) {
+            var e = null;
+            try { e = lookup(String(hints[m] || "").replace(/\.desktop$/, "")); } catch (err) { e = null; }
+            if (e && typeof e.execute === "function") {
+                activate({ key: e.id.toLowerCase(), appId: e.id, entry: e });
+                return true;
+            }
+        }
+        return false;
+    }
+
     function togglePin(item) {
         var out = [], found = false;
         for (var i = 0; i < pinned.length; i++) {
@@ -4654,7 +5056,7 @@ Scope {
         if (changed) launching = L;
 
         var list = [], seen = {};
-        var appsItem = { kind: "app", key: "__apps", name: I18n.tr("Apps"), icon: Quickshell.iconPath("view-app-grid", true) !== "" ? "view-app-grid" : appsIconPath,
+        var appsItem = { kind: "app", key: "__apps", name: I18n.tr("Apps"), icon: Icons.path("view-app-grid", true) !== "" ? "view-app-grid" : appsIconPath,
                          entry: null, running: false, pinned: false, special: "apps" };
         var appsPlaced = false;
         for (var p = 0; p < pinned.length; p++) {
@@ -4672,7 +5074,9 @@ Scope {
         }
 
         var extras = [];
-        for (var r = 0; r < runOrder.length; r++) if (!seen[runOrder[r].key]) extras.push(runOrder[r]);
+        // "Show open apps" off: unpinned open apps get no icon of their own, only their window previews (needs previews on)
+        if (showRunningApps || !showThumbs)
+            for (var r = 0; r < runOrder.length; r++) if (!seen[runOrder[r].key]) extras.push(runOrder[r]);
         if (extras.length > 0 && list.length > 0) list.push({ kind: "sep", key: "sep:run" });
         for (var x = 0; x < extras.length; x++) {
             var e2 = lookup(extras[x].appId);

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # MacShell installer / updater
 #
-#   git clone https://github.com/0-ss/MacShell && cd MacShell
+#   git clone https://github.com/MelodiKnight/MacShell-Plus && cd MacShell-Plus
 #   ./install.sh            (installs exactly what is in the clone)
 #   ./install.sh --gui      (same, in the graphical installer)
 #
@@ -78,12 +78,12 @@
 #   ~/.config/macshell/env   (the installer creates it with comments; macshell-start reads it)
 #
 # Environment: MACSHELL_FROM_DIR (install from this folder instead of downloading: the graphical installer sets it),
-#              MACSHELL_REPO (default 0-ss/MacShell), MACSHELL_BRANCH (default main), MACSHELL_CHANNEL, MACSHELL_DEST,
+#              MACSHELL_REPO (default MelodiKnight/MacShell-Plus), MACSHELL_BRANCH (default main), MACSHELL_CHANNEL, MACSHELL_DEST,
 #              MACLOCK_DEST, GITHUB_TOKEN
 
 set -euo pipefail
 
-REPO="${MACSHELL_REPO:-0-ss/MacShell}"
+REPO="${MACSHELL_REPO:-MelodiKnight/MacShell-Plus}"
 BRANCH="${MACSHELL_BRANCH:-main}"
 NAME="MacShell"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -101,6 +101,8 @@ GREETER_VAR="/var/lib/macshell-greeter"
 LOGIN_ACTION=""   # setup | remove | status | sync
 BIN_DIR="$STATE_DIR/bin"
 BACKUP_DIR="$STATE_DIR/backups"
+# helper commands the shell calls by name (tools/ in the repository)
+TOOLS=(macshell-theme macshell-wallsearch macshell-desk-paste macshell-sysupdate macshell-restart macshell-darkmode-toggle)
 HYPR_MAC_DIR="$CONFIG_HOME/hypr-macshell"
 SCRIPTS_DIR="$HYPR_MAC_DIR/scripts"
 APPS_DIR="$DATA_HOME/applications"
@@ -315,7 +317,8 @@ do_uninstall() {
     rm -rf "$GREETER_DEST"; rm -f "$LINK_DIR/macshell-greeter-sync" "$BIN_DIR/macshell-greeter-sync"
     rm -rf "$GUI_DEST"; rm -f "$LINK_DIR/macshell-installer" "$BIN_DIR/macshell-installer" "$APPS_DIR/macshell-installer.desktop"
     rm -f "$LINK_DIR/macshell-update" "$LINK_DIR/macshell-start" "$BIN_DIR/macshell-update" "$BIN_DIR/macshell-start" "$STATE_DIR/state.env"
-    ok "removed the update and start tools"
+    local t; for t in "${TOOLS[@]}"; do rm -f "$LINK_DIR/$t" "$BIN_DIR/$t"; done
+    ok "removed the update, start and helper tools"
     say "Your settings were kept (~/.config/macbar, macdock, macshell, macwidgets). The helper tree stays in $HYPR_MAC_DIR (remove it by hand if you like)."
     say "If you added them yourself, remove the MacShell autostart and the MacLock lock keybind from your Hyprland config."
     exit 0
@@ -362,6 +365,10 @@ OPTIONAL=(
     "python3:python:UI sound generation and AirDrop"
     "kitty:kitty:the default terminal"
     "hypridle:hypridle:lock on idle (optional)"
+    "gio:glib2:moving wallpapers to the Trash"
+    "fd:fd:fast file search in Spotlight"
+    "rsvg-convert:librsvg:repairing app icons Qt cannot draw"
+    "checkupdates:pacman-contrib:the System Updates button (Arch only)"
     "wtype:wtype:menu bar keyboard shortcuts in browsers and apps"
 )
 # libraries / fonts / packages without a command to test: arch-package:what-for   (a|b = first one the repositories have)
@@ -371,6 +378,7 @@ LIBS=(
     "qt6-svg:SVG app icons"
     "qt6-shadertools:shader tools"
     "qt6-multimedia-ffmpeg|qt6-multimedia:QtMultimedia (video wallpapers; MacShell and MacLock fail to load without it)"
+    "python-numpy:making the UI sounds"
     "upower:battery and power status (Quickshell UPower)"
     "inter-font|ttf-inter:the Inter font"
     "noto-fonts:fallback fonts"
@@ -414,14 +422,14 @@ pkg_for() {
                 qt6-wayland) echo qt6-qtwayland ;; qt6-svg) echo qt6-qtsvg ;; networkmanager) echo NetworkManager ;;
                 bluez-utils) echo bluez ;; "inter-font|ttf-inter") echo rsms-inter-fonts ;;
                 noto-fonts) echo google-noto-sans-fonts ;; noto-fonts-emoji) echo "google-noto-color-emoji-fonts|google-noto-emoji-fonts" ;;
-                imagemagick) echo ImageMagick ;; python) echo python3 ;; awww|mpvpaper|cliphist) echo "$p" ;; *) printf '%s' "${p%%|*}" ;;
+                imagemagick) echo ImageMagick ;; python) echo python3 ;; python-numpy) echo python3-numpy ;; pacman-contrib) echo "" ;; fd) echo fd-find ;; librsvg) echo librsvg2-tools ;; awww|mpvpaper|cliphist) echo "$p" ;; *) printf '%s' "${p%%|*}" ;;
              esac ;;
         apt) case "$p" in
                 pipewire) echo pipewire-bin ;; pipewire-pulse) echo pipewire-pulse ;; qt6-shadertools) echo qt6-shader-baker ;;
                 "qt6-multimedia-ffmpeg|qt6-multimedia") echo qml6-module-qtmultimedia ;;
                 networkmanager) echo network-manager ;; bluez-utils) echo bluez ;; libnotify) echo libnotify-bin ;;
                 "inter-font|ttf-inter") echo fonts-inter ;; noto-fonts) echo fonts-noto-core ;;
-                noto-fonts-emoji) echo fonts-noto-color-emoji ;; python) echo python3 ;; qt6-declarative|qt6-wayland|qt6-svg) echo "" ;;
+                noto-fonts-emoji) echo fonts-noto-color-emoji ;; python) echo python3 ;; python-numpy) echo python3-numpy ;; glib2) echo libglib2.0-bin ;; librsvg) echo librsvg2-bin ;; fd) echo fd-find ;; qt6-declarative|qt6-wayland|qt6-svg|pacman-contrib) echo "" ;;
                 *) printf '%s' "${p%%|*}" ;;
              esac ;;
     esac
@@ -1146,7 +1154,7 @@ run_doctor() {
 }
 
 # ───────────────────────── menu (every interactive run) ─────────────────────────
-BIND_HELP_URL="https://github.com/0-ss/MacShell#hyprland-configuration-lua"
+BIND_HELP_URL="https://github.com/MelodiKnight/MacShell-Plus#hyprland-configuration-lua"
 maybe_menu() {
     [ "$MODE_FLAG" = 1 ] || [ "$ASSUME_YES" = 1 ] && return 0
     [ -r /dev/tty ] && [ -w /dev/tty ] || return 0
@@ -1404,7 +1412,7 @@ backup_current() { # backup_current <dest> <name>
 }
 
 # repository files that are not part of a Quickshell config (MacLock is excluded so it never ends up inside MacShell)
-EXCLUDES=(.git .github install.sh macshell-update macshell-start hypr-macshell README.md README LICENSE LICENSE.md docs screenshots scripts sounds "$LOCK_NAME" "$GUI_NAME" "$GREETER_NAME")
+EXCLUDES=(.git .github tools install.sh macshell-update macshell-start hypr-macshell README.md README LICENSE LICENSE.md docs screenshots scripts sounds "$LOCK_NAME" "$GUI_NAME" "$GREETER_NAME")
 LOCK_EXCLUDES=(.git .github)
 
 # the destination is emptied of files the source does not have (rsync --delete): refuse folders that are obviously not a
@@ -1701,6 +1709,15 @@ install_extras() {
     else
         say "  ${D}- no macshell-update tool in the source: use  macshell-install  (it checks GitHub and updates)${N}"
     fi
+    # helper commands: icon / cursor themes, online wallpapers, desktop paste, system updates, restart, dark mode
+    n=0
+    mkdir -p "$BIN_DIR" "$LINK_DIR"
+    for f in "${TOOLS[@]}"; do
+        [ -f "$root/tools/$f" ] || { warn "tools/$f is missing in the source: the feature that uses it will not work"; continue; }
+        cp -f "$root/tools/$f" "$BIN_DIR/.$f.new" && chmod +x "$BIN_DIR/.$f.new" && mv -f "$BIN_DIR/.$f.new" "$BIN_DIR/$f"
+        ln -sf "$BIN_DIR/$f" "$LINK_DIR/$f"; n=$((n+1))
+    done
+    ok "$n helper command(s) -> $LINK_DIR"
     write_start_script
     ok "start script -> $BIN_DIR/macshell-start"
     if [ "$SKIP_AUTOSTART" != 1 ] || [ "$UPDATE_MODE" = 1 ]; then write_macshell_lua; fi

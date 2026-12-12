@@ -327,7 +327,7 @@ Scope {
     // the icon for a folder colour + glyph, "" when the pack has no such file
     function glyphIcon(color, glyph) {
         if (!glyph) return "";
-        return Quickshell.iconPath("folder_color_" + (color || "blue") + "_" + glyph, true);
+        return Icons.path("folder_color_" + (color || "blue") + "_" + glyph, true);
     }
     function setFolderColor(paths, name) {
         var m = {}; for (var k in folderColors) m[k] = folderColors[k];
@@ -421,15 +421,15 @@ Scope {
             if (gi !== "") return gi;
             if (c && folderPalette[c] !== undefined) {
                 // the icon pack's own coloured folder first: folder_color_<name> (folder_color_green.svg, ...)
-                var pk = Quickshell.iconPath("folder_color_" + c, true);
+                var pk = Icons.path("folder_color_" + c, true);
                 if (pk !== "") return pk;
                 // the pack has none of that colour: the built-in generated SVG
                 if (folderIconsReady) return fileUrl(folderDir + "/" + c + ".svg");
             }
-            return dock && dock.iconSrc ? dock.iconSrc("folder") : Quickshell.iconPath("folder");
+            return dock && dock.iconSrc ? dock.iconSrc("folder") : Icons.path("folder");
         }
         if (m.isApp) return appIcon(m.path);
-        return Quickshell.iconPath("text-x-generic", "application-x-executable");
+        return Icons.path("text-x-generic", "application-x-executable");
     }
     function fileUrl(path) {
         return "file://" + encodeURI(path).replace(/#/g, "%23").replace(/\?/g, "%3F");
@@ -531,6 +531,47 @@ Scope {
         rescan.restart();
     }
     Timer { id: rescan; interval: 400; onTriggered: root.scan() }
+
+    // ── clipboard and drag-and-drop transfers (helper: ~/.local/bin/macshell-desk-paste) ──
+    readonly property string xferTool: Quickshell.env("HOME") + "/.local/bin/macshell-desk-paste"
+    property var cutPaths: []                     // Ctrl+X'd icons (faded until pasted)
+    function isCut(path) { return cutPaths.indexOf(path) >= 0; }
+    function fileUri(path) { return "file://" + path.split("/").map(encodeURIComponent).join("/"); }
+    function uriList(paths) { return paths.map(fileUri).join("\r\n") + "\r\n"; }
+    function copyFiles(paths, cut) {
+        if (!paths.length) return;
+        Quickshell.execDetached(["sh", "-c", "printf '%s' \"$1\" | wl-copy --type text/uri-list", "sh", uriList(paths)]);
+        cutPaths = cut ? paths : [];
+    }
+    property var xferQueue: []
+    property var xferPlace: null                  // { screen, x, y }: where the first new icon should land
+    function runXfer(args, place) {
+        var q = xferQueue.slice(); q.push({ args: args, place: place || null }); xferQueue = q;
+        if (!xferProc.running) nextXfer();
+    }
+    function nextXfer() {
+        if (!xferQueue.length) return;
+        var q = xferQueue.slice(), job = q.shift(); xferQueue = q;
+        xferPlace = job.place;
+        xferProc.command = [xferTool].concat(job.args);
+        xferProc.running = true;
+    }
+    function pasteHere(dest) { runXfer(["paste", dest || dir, cutPaths.join("\n")], null); }
+    function putFiles(dest, move, uris, place) { runXfer(["put", dest, move ? "move" : "copy"].concat(uris), place); }
+    Process {
+        id: xferProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                var made = text.split("\n").filter(function (x) { return x !== ""; });
+                var here = made.filter(function (x) { return x.substring(0, x.lastIndexOf("/")) === root.dir; });
+                if (here.length && root.xferPlace) root.setPlace(here[0].substring(here[0].lastIndexOf("/") + 1), root.xferPlace.screen, root.xferPlace.x, root.xferPlace.y);
+                if (here.length) { var m = {}; for (var i = 0; i < here.length; i++) m[here[i]] = true; root.selection = m; }
+                if (made.length) root.cutPaths = [];
+                root.scan();
+            }
+        }
+        onExited: Qt.callLater(root.nextXfer)
+    }
     Timer { interval: 3000; repeat: true; running: root.enabled; triggeredOnStart: true; onTriggered: root.scan() }
 
     Variants {
@@ -550,7 +591,32 @@ Scope {
             color: "transparent"
             WlrLayershell.namespace: "macdesktop"
             WlrLayershell.layer: WlrLayer.Bottom
-            WlrLayershell.keyboardFocus: ((renameSheet.open || linkSheet.open || emojiSheet.open) && !root.picking) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+            // a text sheet grabs the keyboard; with icons selected the desktop takes it on click (Delete, F2, Enter, Space, Esc, Ctrl+A)
+            // Hyprland only hands a bottom layer the keyboard when it turns Exclusive, so a click on the desktop takes it Exclusive
+            // for a moment (kbGrab) and then drops to OnDemand, which keeps the focus until another window is clicked.
+            property bool kbGrab: false
+            Timer { id: kbGrabT; interval: 120; onTriggered: w.kbGrab = false }
+            function grabKeyboard() { kbGrab = true; kbGrabT.restart(); }
+            // inline rename (path of the icon being renamed on this screen, "" = none)
+            property string renamingPath: ""
+            function startRename(it) { closeSheets(); dctx.item = undefined; root.selectOnly(it.path); renamingPath = it.path; }
+            function finishRename(it, newName) {
+                renamingPath = "";
+                Qt.callLater(function () { deskKeys.forceActiveFocus(); });
+                if (!it) return;
+                var t = newName;
+                if (it.isApp && t !== "" && !/\.desktop$/i.test(t)) t += ".desktop";
+                if (t === "" || t === it.name || t === "." || t === "..") return;
+                var p = layoutMap[it.name];
+                if (p) root.setPlace(t, modelData.name, p.x, p.y);       // the renamed icon stays where it is
+                root.selectOnly(root.dir + "/" + t);
+                Quickshell.execDetached(["sh", "-c", "if [ ! -e \"$2/$3\" ] && [ ! -L \"$2/$3\" ]; then mv -- \"$1\" \"$2/$3\"; fi", "sh", it.path, root.dir, t]);
+                rescan.restart();
+            }
+            WlrLayershell.keyboardFocus: (((renameSheet.open || linkSheet.open || emojiSheet.open) || w.kbGrab || w.renamingPath !== "") && !root.picking) ? WlrKeyboardFocus.Exclusive
+                                         : (root.selectionCount > 0 || w.sheetOpen || w.deskActive) ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+            property bool deskActive: false     // the empty desktop was clicked: it keeps the keyboard (Ctrl+V) until a window takes it
+            onSheetOpenChanged: if (!sheetOpen) Qt.callLater(function () { deskKeys.forceActiveFocus(); })
 
             // The whole screen takes the pointer (empty desktop: selection rectangle, right-click menu) EXCEPT
             //   * a Player widget's buttons, which live in the widgets window and still have to be clickable, and
@@ -654,6 +720,54 @@ Scope {
                 pulseT.restart();
             }
             Timer { id: pulseT; onTriggered: if (root.dock && root.dock.trashPulse) root.dock.trashPulse(w.modelData.name) }
+            // ── dragging icons out of the desktop ──
+            // Over the desktop the drag stays ours (move, into folders, the Dock's Trash). As soon as the pointer is over an app
+            // window it becomes a real Wayland drag carrying the files (text/uri-list), so Dolphin, browsers, chats... can take them.
+            property var winRects: []            // app windows on this screen, in this window's coordinates
+            property bool nativeDragging: false
+            property var nativePaths: []
+            function fetchWinRects() {
+                winProc.running = false;
+                winProc.command = ["sh", "-c", "hyprctl -j monitors; printf '\\n@@SPLIT@@\\n'; hyprctl -j clients"];
+                winProc.running = true;
+            }
+            Process {
+                id: winProc
+                stdout: StdioCollector {
+                    onStreamFinished: {
+                        try {
+                            var parts = text.split("@@SPLIT@@"), mons = JSON.parse(parts[0]), cls = JSON.parse(parts[1]), mon = null;
+                            for (var i = 0; i < mons.length; i++) if (mons[i].name === w.modelData.name) mon = mons[i];
+                            if (!mon) { w.winRects = []; return; }
+                            var ws = [mon.activeWorkspace ? mon.activeWorkspace.id : -1, mon.specialWorkspace ? mon.specialWorkspace.id : 0], out = [];
+                            for (var j = 0; j < cls.length; j++) {
+                                var c = cls[j];
+                                if (!c.mapped || c.hidden || ws.indexOf(c.workspace.id) < 0 || c.workspace.id === 0) continue;
+                                out.push({ x: c.at[0] - mon.x, y: c.at[1] - mon.y, w: c.size[0], h: c.size[1] });
+                            }
+                            w.winRects = out;
+                        } catch (e) { w.winRects = []; }
+                    }
+                }
+            }
+            function pointInWindow(x, y) {
+                for (var i = 0; i < winRects.length; i++) {
+                    var r = winRects[i];
+                    if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return true;
+                }
+                return false;
+            }
+            function startNativeDrag() {
+                var sel = root.selectedItems();
+                if (!sel.length || nativeDragging) return;
+                nativePaths = sel.map(function (it) { return it.path; });
+                updateTrashArmOff();
+                dragActive = false; dropPath = "";
+                nativeDrag.Drag.imageSource = root.iconSourceFor(sel[0]);
+                nativeDrag.Drag.mimeData = { "text/uri-list": root.uriList(nativePaths) };
+                nativeDragging = true;
+                nativeDrag.Drag.active = true;
+            }
             // drop the dragged icons: onto a folder / another icon, or snap each to the nearest free cell
             function finishDrag(px, py) {
                 var moved = root.selectedItems().filter(function (it) { return !!layoutMap[it.name]; });
@@ -730,6 +844,47 @@ Scope {
                     }
                 }
 
+                // ── keyboard: Finder-like shortcuts for the selected icons ──
+                Item {
+                    id: deskKeys
+                    focus: true
+                    onActiveFocusChanged: if (!activeFocus) w.deskActive = false
+                    function firstSel() { var s = root.selectedItems(); return s.length ? s[0] : null; }
+                    function lastPoint() { var it = firstSel(); return it ? w.iconCenter(it) : Qt.point(w.width / 2, w.height / 2); }
+                    Keys.onPressed: event => {
+                        var ctrl = (event.modifiers & Qt.ControlModifier) !== 0, sel = root.selectedItems(), it = firstSel();
+                        if (event.key === Qt.Key_V && ctrl) {
+                            root.pasteHere(root.dir); event.accepted = true;
+                        } else if ((event.key === Qt.Key_C || event.key === Qt.Key_X) && ctrl) {
+                            root.copyFiles(sel.map(function (s) { return s.path; }), event.key === Qt.Key_X); event.accepted = true;
+                        } else if (event.key === Qt.Key_A && ctrl) {
+                            var m = {}; for (var i = 0; i < root.items.length; i++) if (w.layoutMap[root.items[i].name]) m[root.items[i].path] = true;
+                            root.selection = m; event.accepted = true;
+                        } else if (event.key === Qt.Key_Escape) {
+                            if (w.sheetOpen) w.closeSheets(); else if (dctx.open) dctx.item = undefined;
+                            else if (root.cutPaths.length) root.cutPaths = []; else root.clearSelection();
+                            event.accepted = true;
+                        } else if (!sel.length) {
+                            return;
+                        } else if (event.key === Qt.Key_Delete || (event.key === Qt.Key_Backspace && ctrl)) {
+                            var c = lastPoint();
+                            w.flyToTrash(sel, 0, 0, c.x, c.y);
+                            root.trashMany(sel.map(function (s) { return s.path; }));
+                            root.clearSelection(); event.accepted = true;
+                        } else if (event.key === Qt.Key_F2) {
+                            if (sel.length === 1) w.startRename(it);
+                            event.accepted = true;
+                        } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !w.sheetOpen) {
+                            for (var j = 0; j < sel.length; j++) root.openItem(sel[j]);
+                            event.accepted = true;
+                        } else if (event.key === Qt.Key_Space) {
+                            if (previewSheet.open || picSheet.open) { previewSheet.open = false; picSheet.open = false; }
+                            else if (sel.length === 1) { if (it.kind === "Image") picSheet.begin(it); else previewSheet.begin(it); }
+                            event.accepted = true;
+                        }
+                    }
+                }
+
                 // ── the one pointer handler: select, marquee, drag, open, menu ──
                 MouseArea {
                     id: ptr
@@ -745,7 +900,12 @@ Scope {
                     property bool ignoring: false         // the press landed on a widget: the desktop does nothing (no menu, no selection)
 
                     onPressed: mouse => {
+                        if (w.renamingPath !== "") deskKeys.forceActiveFocus();   // a click elsewhere saves the inline rename
+                        deskKeys.forceActiveFocus();
                         ignoring = root.pointOverWidget(mouse.x, mouse.y, w.modelData.name);
+                        // on an icon the keyboard is taken right away; on empty space only on release, since the
+                        // focus change in the middle of a press cancels the selection rectangle
+                        if (!ignoring && w.iconAt(mouse.x, mouse.y)) { w.deskActive = true; w.grabKeyboard(); }
                         if (ignoring) {
                             // on a widget the desktop does nothing, except offering its settings
                             if (mouse.button === Qt.RightButton) dctx.show({ widget: true }, mouse.x, mouse.y);
@@ -776,6 +936,9 @@ Scope {
                         moved = true;
                         if (pressedItem) {
                             if (!root.isSelected(pressedItem.path)) return;   // Ctrl-click that deselected it: nothing to drag
+                            if (w.nativeDragging) return;
+                            if (!w.dragActive) w.fetchWinRects();
+                            if (w.pointInWindow(mouse.x, mouse.y)) { w.startNativeDrag(); return; }
                             w.dragActive = true;
                             w.dragDX = mouse.x - px;
                             w.dragDY = mouse.y - py;
@@ -792,7 +955,8 @@ Scope {
                         }
                     }
                     onReleased: mouse => {
-                        if (ignoring) return;
+                        if (ignoring || w.nativeDragging) return;
+                        if (!pressedItem) { w.deskActive = true; w.grabKeyboard(); }
                         if (w.dragActive) w.finishDrag(mouse.x, mouse.y);
                         else if (!moved && collapseTo !== "") root.selectOnly(collapseTo);
                         w.marqueeActive = false;
@@ -803,6 +967,56 @@ Scope {
                         if (ignoring || mouse.button !== Qt.LeftButton || addMode) return;
                         var it = w.iconAt(mouse.x, mouse.y);
                         if (it) root.openItem(it);
+                    }
+                }
+
+                Item {
+                    id: nativeDrag
+                    width: 1; height: 1
+                    Drag.dragType: Drag.Automatic
+                    Drag.supportedActions: Qt.CopyAction | Qt.MoveAction | Qt.LinkAction
+                    Drag.proposedAction: Qt.CopyAction
+                    Drag.imageSourceSize: Qt.size(root.iconSize, root.iconSize)
+                    Drag.onDragFinished: dropAction => {
+                        nativeDrag.Drag.active = false;
+                        w.nativeDragging = false; w.dragActive = false; w.dragDX = 0; w.dragDY = 0; w.dropPath = "";
+                        ptr.pressedItem = null;
+                        if (dropAction === Qt.MoveAction) rescan.restart();
+                    }
+                }
+                // files dropped on the desktop: from other apps (copied, or moved when the app asks for a move),
+                // or our own drag coming back from over a window (then it is the normal desktop drop)
+                DropArea {
+                    anchors.fill: parent
+                    keys: ["text/uri-list"]
+                    function own(drag) { return w.nativeDragging; }
+                    onEntered: drag => { drag.accept(own(drag) ? Qt.MoveAction : (drag.proposedAction === Qt.MoveAction ? Qt.MoveAction : Qt.CopyAction)); }
+                    onPositionChanged: drag => {
+                        var t = w.iconAt(drag.x, drag.y);
+                        if (own(drag)) {
+                            w.dragActive = true;
+                            w.dragDX = drag.x - ptr.px; w.dragDY = drag.y - ptr.py;
+                            w.dropPath = (t && !root.isSelected(t.path) && (t.isDir || root.selectionCount === 1)) ? t.path : "";
+                        } else {
+                            w.dropPath = (t && t.isDir) ? t.path : "";
+                        }
+                    }
+                    onExited: { w.dragActive = false; w.dropPath = ""; }
+                    onDropped: drop => {
+                        if (own(drop)) {
+                            w.dragDX = drop.x - ptr.px; w.dragDY = drop.y - ptr.py;
+                            w.finishDrag(drop.x, drop.y);
+                            drop.accept(Qt.IgnoreAction);
+                            return;
+                        }
+                        w.dropPath = "";
+                        var uris = drop.urls.map(function (u) { return String(u); }).filter(function (u) { return u.indexOf("file://") === 0; });
+                        if (!uris.length) return;
+                        var move = drop.proposedAction === Qt.MoveAction;
+                        var t = w.iconAt(drop.x, drop.y);
+                        if (t && t.isDir) root.putFiles(t.path, move, uris, null);
+                        else root.putFiles(root.dir, move, uris, { screen: w.modelData.name, x: drop.x - root.cellW / 2, y: drop.y - root.cellH / 2 });
+                        drop.accept(move ? Qt.MoveAction : Qt.CopyAction);
                     }
                 }
 
@@ -819,7 +1033,12 @@ Scope {
                         Behavior on x { enabled: !icon.moving; NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                         Behavior on y { enabled: !icon.moving; NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                         width: root.cellW; height: root.cellH
-                        z: moving ? 10 : 1
+                        z: moving ? 10 : (editing ? 5 : 1)
+                        editing: w.renamingPath === modelData.path
+                        cut: root.isCut(modelData.path)
+                        dark: root.darkMode
+                        onRenameDone: newName => w.finishRename(modelData, newName)
+                        onRenameCancelled: w.finishRename(null, "")
                         item: modelData
                         fam: root.fam
                         iconSize: root.iconSize
@@ -963,7 +1182,7 @@ Scope {
                         dctx.item = undefined;
                         if (k === "open" && it) { for (var i = 0; i < sel.length; i++) a.openItem(sel[i]); }
                         else if (k === "ql" && it) { if (it.kind === "Image") picSheet.begin(it); else previewSheet.begin(it); }
-                        else if (k === "rename" && it) renameSheet.begin(it);
+                        else if (k === "rename" && it) w.startRename(it);
                         else if (k === "link") linkSheet.begin();
                         else if (k === "settings" && a.dock) a.dock.openPrefs("dock");
                         else if (k === "widgets" && a.dock) a.dock.openPrefs("widgets");
@@ -1330,8 +1549,8 @@ Scope {
                                     asynchronous: true; cache: true; smooth: true
                                     fillMode: Image.PreserveAspectFit
                                     source: gcell.modelData !== "" ? gcell.src
-                                        : ((glyphSheet.tint !== "" && Quickshell.iconPath("folder_color_" + glyphSheet.tint, true) !== "") ? Quickshell.iconPath("folder_color_" + glyphSheet.tint, true)
-                                           : (root.dock && root.dock.iconSrc ? root.dock.iconSrc("folder") : Quickshell.iconPath("folder")))
+                                        : ((glyphSheet.tint !== "" && Icons.path("folder_color_" + glyphSheet.tint, true) !== "") ? Icons.path("folder_color_" + glyphSheet.tint, true)
+                                           : (root.dock && root.dock.iconSrc ? root.dock.iconSrc("folder") : Icons.path("folder")))
                                 }
                                 Text {
                                     anchors.horizontalCenter: parent.horizontalCenter
@@ -1721,7 +1940,7 @@ Scope {
         if (appIcons[path] !== undefined) return appIcons[path];
         iconQueue.push(path);
         iconTimer.restart();
-        return Quickshell.iconPath("application-x-executable", true);
+        return Icons.path("application-x-executable", true);
     }
     property var iconQueue: []
     property var appIconNames: ({})
@@ -1743,8 +1962,8 @@ Scope {
             onStreamFinished: {
                 var name = text.trim(), m = {};
                 for (var k in root.appIcons) m[k] = root.appIcons[k];
-                m[iconProc.pending] = name === "" ? Quickshell.iconPath("application-x-executable", true)
-                                    : (name.charAt(0) === "/" ? "file://" + name : Quickshell.iconPath(name, true));
+                m[iconProc.pending] = name === "" ? Icons.path("application-x-executable", true)
+                                    : (name.charAt(0) === "/" ? "file://" + name : Icons.path(name, true));
                 if (name !== "") { var nm = {}; for (var k2 in root.appIconNames) nm[k2] = root.appIconNames[k2]; nm[iconProc.pending] = name; root.appIconNames = nm; }
                 root.appIcons = m;
                 if (root.iconQueue.length > 0) iconTimer.restart();

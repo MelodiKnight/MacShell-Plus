@@ -1,4 +1,10 @@
-<h1 align="center">MacShell</h1>
+<h1 align="center">MacShell Plus</h1>
+
+<p align="center">
+  <b>Everything in <a href="https://github.com/0-ss/MacShell">MacShell</a> 0.5.3, plus a workspace overview, live icon themes,<br>
+  online wallpapers, full file handling on the desktop and more.</b><br>
+  <sub>An independent fork of MacShell by <a href="https://github.com/0-ss">Rickky</a>. Not the official project.</sub>
+</p>
 
 <p align="center">
   A macOS Tahoe–style <b>menu bar + Dock</b> for Hyprland, built on <a href="https://quickshell.org">Quickshell</a>,<br>
@@ -18,6 +24,7 @@
 </p>
 
 <p align="center">
+  <a href="#what-plus-adds">What Plus adds</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#requirements">Requirements</a> ·
   <a href="#install">Install</a> ·
@@ -41,6 +48,56 @@ Best icon pack for the shell: https://github.com/Scrimas/MacOS-Like
 
 > **Heads up:** this targets **Hyprland 0.55+ with a Lua config** (`hyprland.lua`) and a recent **Quickshell (0.3.x)**.
 > See [Requirements](#requirements) and [Known issues](#known-issues).
+
+## What Plus adds
+
+| | Feature | Where |
+|---|---|---|
+| **Workspaces** | Overview of every workspace with its windows: drag windows between workspaces, click to jump, start typing to search | Tap `Super`, or `Super+Tab` |
+| **Desktop files** | Rename in place, copy / cut / paste, keyboard shortcuts (`F2`, `Delete`, `Enter`, `Space`, `Ctrl+A`), drag and drop to and from other apps, paste a copied picture as a file | The desktop |
+| **Icons & pointer** | Switch icon and pointer themes without restarting, for MacShell, GTK and KDE apps together. Build your own mix from Papirus and WhiteSur | Settings → Icons & Cursor |
+| **Online wallpapers** | Search Wallhaven, Unsplash, Pexels and two open collections, with filters; download or apply in one click. Move local wallpapers to the Trash | Wallpaper picker → Online |
+| **Battery** | Low battery warnings at 20, 10 and 5 %, and a Battery Saver switch | Popup, Control Center, Settings → Battery |
+| **System updates** | Pending update count in the menu bar; click to install (Arch) | Menu bar |
+| **Weather** | Optional precise location from nearby Wi-Fi networks, see [Privacy](#privacy) | Settings → Widgets |
+| **Notifications** | Clicking one opens the app that sent it; clear a single one from its popup or the lock screen | Notifications, MacLock |
+| **Lock screen** | Optional [face unlock](#face-unlock-optional) | MacLock |
+
+### Keys that Plus adds
+
+| Keys | Action |
+|---|---|
+| `Super` (tap), `Super+Tab` | Workspace overview |
+| `Super+Esc` | System Settings |
+| `Super+A` / `Super+N` / `Super+Shift+N` | Control Center / Notification Center / clear notifications |
+| `Super+K` / `Super+G` | Clock / Game Mode |
+| `Super+Shift+E` | Edit desktop widgets |
+| `Ctrl+Super+T` | Wallpaper picker |
+| `Super+Shift+S` / `Super+Shift+W` / `Shift+Print` | Screenshot: region / window / screen |
+| `Alt+Shift+Tab` | Previous app in the switcher |
+| `Ctrl+Super+Shift+D` | Light / dark |
+| `Ctrl+Super+R` | Restart the shell |
+
+These **replace** earlier binds on the same keys. They live in `~/.config/hypr/macshell.lua`, which the installer rewrites
+on every update, so put your own binds in `hyprland.lua` after `require("macshell")`. That file also sets
+`misc.focus_on_activate`, so a link clicked in one app brings the browser forward.
+
+### Optional packages
+
+`pacman-contrib` (update count), `fd` (faster file search), `librsvg` and `python-pyqt6` (repairs app icons Qt draws
+wrongly), `papirus-icon-theme` and WhiteSur (the custom icon mix). Unsplash and Pexels need a free API key of your own.
+
+### Privacy
+
+With the weather widget on automatic location, the IDs and signal strengths of nearby Wi-Fi networks (never their names)
+are sent to [BeaconDB](https://beacondb.net), or to Google if you add your own Geolocation API key. The resulting
+position, rounded to about 100 m, goes to OpenStreetMap to find the place name. If that fails, your IP address is used,
+as in the original MacShell. Set a city in Settings → Widgets to avoid all of this.
+
+### Coming from the original MacShell
+
+Run this repository's `install.sh`. Your settings are kept and the previous install is backed up. Updates then come from
+this repository.
 
 ## Screenshots
 
@@ -93,6 +150,7 @@ Best icon pack for the shell: https://github.com/Scrimas/MacOS-Like
 MacShell/               (this repository)
 ├── install.sh          installer / updater
 ├── README.md
+├── tools/              helper commands  ->  ~/.local/bin
 ├── MacShell/           the shell      ->  ~/.config/quickshell/MacShell
 └── MacLock/            the lock screen ->  ~/.config/quickshell/MacLock
 ```
@@ -114,7 +172,7 @@ The two are installed as **separate** Quickshell configs (neither lives inside t
 | `liquidglass.frag` (+ `contourglow`, `tintcard`, `dust`, `burn`, `fade`) | Shaders. Prebuilt `.frag.qsb` files ship next to them; `liquidglass.frag` is recompiled with `qsb` on first run. |
 | `EmojiData.js` | Emoji fallback data for Spotlight (from [gemoji](https://github.com/github/gemoji), MIT). |
 | `macshell-update` | Update tool (installed to `~/.local/bin`, see [Updating](#updating)). The installer also writes `macshell-start`, the script the Hyprland autostart runs. |
-| `apple-logo-black.svg`, `apple-logo-white.svg` | Menu bar logo. |
+| `macshell-mark-black.svg`, `macshell-mark-white.svg` | The MacShell mark for the menu bar. Settings also offers the Arch logo or an image of your own. |
 | `assets/` | Icons and the credits pictures. |
 
 **MacLock**
@@ -217,8 +275,8 @@ This shell **replaces** your bar, dock and notification daemon. Stop anything th
    Debian/Ubuntu have no `quickshell` / `hyprland` packages: build those from source.
 2. Run the installer a clone:
    ```sh
-   git clone https://github.com/0-ss/MacShell
-   cd MacShell
+   git clone https://github.com/MelodiKnight/MacShell-Plus
+   cd MacShell-Plus
    bash install.sh
    ```
    then choose 6 (For GUI installer, recommended)
@@ -272,8 +330,8 @@ Environment: `MACSHELL_REPO`, `MACSHELL_BRANCH`, `MACSHELL_CHANNEL`, `MACSHELL_D
 The Best way to make sure you have the latest update Is to delete the MacShell folder in /home/ (needed) and run this again :
 
    ```sh
-   git clone https://github.com/0-ss/MacShell
-   cd MacShell
+   git clone https://github.com/MelodiKnight/MacShell-Plus
+   cd MacShell-Plus
    bash install.sh
    ```
 Then Choose install
@@ -343,10 +401,13 @@ Also make sure **blur is enabled** in your Hyprland `decoration` settings, or th
 |---|---|
 | `spotlight` | `toggle`, `clipboard`, `emoji`, `apps` |
 | `screenshot` | `region`, `screen`, `window` |
-| `wallpapers` | `toggle`, `open`, `close` |
+| `wallpapers` | `toggle`, `open`, `close`, `online`, `filters` |
 | `switcher` | `next`, `prev`, `commit`, `cancel` |
-| `settings` | `open` (works even if both the bar and the Dock are disabled) |
-| `widgets` | `refresh` (re-fetch the weather), `edit true\|false` (move / remove desktop widgets) |
+| `overview` | `toggle`, `open`, `close`, `go N` (workspace N) |
+| `battery` | `status`, `saver true\|false`, `test PERCENT` (show the popup), `close` |
+| `sysupdates` | `refresh`, `run` |
+| `settings` | `toggle`, `open` (works even if both the bar and the Dock are disabled) |
+| `widgets` | `toggle` (edit mode), `refresh` (re-fetch the weather), `edit true\|false` (move / remove desktop widgets) |
 | `glass` | `captures true\|false` (window previews on/off, same as Settings → Dock Behavior → *Live window capture*) |
 
 ## MacLock
@@ -364,6 +425,23 @@ MACLOCK_PREVIEW=1 qs -c MacLock                        # preview the design as a
 
 Passwords are checked with PAM (`/etc/pam.d/hyprlock`). To lock on idle or before sleep with `hypridle`, set
 `lock_cmd = sh ~/.config/quickshell/MacLock/lock-via-ipc.sh`.
+
+### Face unlock (optional)
+
+Off unless you set it up; without it MacLock works exactly as described above. It needs a PAM face module such as
+`pam_face_unlock` or `pam_howdy`, and two files:
+
+```
+# /etc/pam.d/quickshell            (used when you press Enter on an empty password field)
+-auth  sufficient  /usr/lib/security/pam_face_unlock.so
+auth   include     system-auth
+
+# /etc/pam.d/quickshell-password   (used when you type a password; optional, /etc/pam.d/hyprlock otherwise)
+auth   include     system-auth
+```
+
+`system-auth` is the Arch and Fedora name; Debian and Ubuntu call it `common-auth`. To see face-unlock's own bubble above
+the lock screen, set `misc.session_lock_xray = true` in Hyprland. Keep a second TTY logged in while you test PAM changes.
 
 ## Dock icon tint
 
@@ -418,7 +496,7 @@ in `~/.config/macbar/settings.json` if you don't want that.
 
 1. `sudo pacman -Syu`, then reboot if the kernel was updated.
 2. Install Hyprland **0.55 or newer** and make sure you have a `hyprland.lua` (`hyprctl version` shows the version).
-3. `git clone https://github.com/0-ss/MacShell && cd MacShell && bash install.sh` and answer yes. It installs every
+3. `git clone https://github.com/MelodiKnight/MacShell-Plus && cd MacShell-Plus && bash install.sh` and answer yes. It installs every
    dependency (on Arch it can build `yay` for `awww` / `mpvpaper`), starts the Bluetooth, Wi-Fi, power-profile and
    audio services, adds the autostart to `hyprland.lua`, and creates `~/.config/macshell/env`.
 4. Log out and back in (or run `sh ~/.local/bin/macshell-start`), then run `bash install.sh --doctor` if anything
@@ -468,5 +546,17 @@ Reproduced on Hyprland 0.56.2 / Quickshell 0.3.2.
 
 ## Credits
 
-Created by [Rickky](https://github.com/0-ss) (owner), with [vSuol](https://github.com/vsoultann) (collaborator).
-Emoji data from [GitHub gemoji](https://github.com/github/gemoji) (MIT).
+**MacShell** was created by [Rickky](https://github.com/0-ss) (owner), with [vSuol](https://github.com/vsoultann)
+(collaborator). The shell, the Dock, the Liquid Glass and MacLock are their work:
+[0-ss/MacShell](https://github.com/0-ss/MacShell).
+
+**MacShell Plus** additions by [MelodiKnight](https://github.com/MelodiKnight), written with the help of Claude. Several
+were inspired by [end-4's dots-hyprland](https://github.com/end-4/dots-hyprland).
+
+Emoji data from [GitHub gemoji](https://github.com/github/gemoji) (MIT). The Open Runde font is under the SIL Open Font
+License (see `OpenRunde-LICENSE.txt` next to the font files).
+
+## License
+
+[MIT](LICENSE). Apple and macOS are trademarks of Apple Inc. This project is not affiliated with or
+endorsed by Apple.

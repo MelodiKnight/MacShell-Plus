@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""macshell-wallsearch: online wallpaper search for MacShell's wallpaper picker (local addition, after end4-pC's).
+
+  macshell-wallsearch search PROVIDER PAGE RES [-n PER_PAGE] [-f FILTERS_JSON] [QUERY...]   JSON {items:[...], pages:N, seed:"", error:""}
+      filters  wallhaven: sort range order ratio cats(111) purity(100) color(hex,hex) seed
+               unsplash: order(relevant|latest) orient(landscape|portrait|squarish|any) color
+               pexels: orient(landscape|portrait|square|any) color     blapples / naive: color(group) sort(newest)
+  macshell-wallsearch download URL DIR NAME                 saves URL to DIR/NAME.<ext>, prints the path
+  macshell-wallsearch setkey PROVIDER KEY                   store an API key (unsplash / pexels / wallhaven)
+  macshell-wallsearch keys                                  JSON: which providers have a key
+
+PROVIDER: wallhaven | unsplash | pexels | blapples | naive      RES: 1080p | 2K | 4K
+Keys: ~/.config/macshell/wallpaper-keys.json, else end4-pC's keyring entry (secret-tool, application=illogical-impulse).
+"""
+import json, os, re, subprocess, sys, time, urllib.parse, urllib.request
+
+HOME = os.path.expanduser("~")
+CONF = os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config"))
+KEYS = os.path.join(CONF, "macshell", "wallpaper-keys.json")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.join(HOME, ".cache")), "macshell", "wallsearch")
+UA = "MacShell-wallpapers/1.0"
+PER = 24
+RES = {"1080p": (1920, 1080), "2K": (2560, 1440), "4K": (3840, 2160)}
+CATALOGS = {
+    "blapples": ("https://raw.githubusercontent.com/Blapples/wallpapers/main/wallpapers.json",
+                 "https://raw.githubusercontent.com/Blapples/wallpapers/main/"),
+    "naive": ("https://raw.githubusercontent.com/na-ive/wallpapers/gh-pages/wallpapers.json",
+              "https://raw.githubusercontent.com/na-ive/wallpapers/gh-pages/",
+              "https://raw.githubusercontent.com/na-ive/wallpapers/main/"),
+}
+
+
+def keys():
+    k = {}
+    try:
+        r = subprocess.run(["secret-tool", "lookup", "application", "illogical-impulse"], capture_output=True, text=True, timeout=3)
+        k.update({n: v for n, v in (json.loads(r.stdout).get("apiKeys") or {}).items() if v})
+    except Exception:
+        pass
+    try:
+        k.update({n: v for n, v in json.load(open(KEYS)).items() if v})
+    except Exception:
+        pass
+    return k
+
+
+def get(url, headers=None, timeout=20):
+    req = urllib.request.Request(url, headers=dict({"User-Agent": UA}, **(headers or {})))
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def item(id, thumb, full, w=0, h=0, title="", author=""):
+    return {"id": str(id), "thumb": thumb, "full": full, "w": w, "h": h, "title": title, "author": author}
+
+
+PORTRAIT = ("9x16", "10x16", "9x18", "portrait")
+
+
+def wallhaven(q, page, res, k, f):
+    w, h = RES[res]
+    ratio = f.get("ratio") or "landscape"
+    if ratio in PORTRAIT:
+        w, h = h, w
+    elif ratio in ("1x1",):
+        w = h = min(w, h)
+    purity = f.get("purity") or "100"
+    if not re.fullmatch(r"[01]{3}", purity) or purity == "000":
+        purity = "100"
+    if purity[2] == "1" and not k.get("wallhaven"):
+        raise KeyError("wallhaven")
+    cats = f.get("cats") or "111"
+    if not re.fullmatch(r"[01]{3}", cats) or cats == "000":
+        cats = "111"
+    sort = f.get("sort") or ("relevance" if q else "toplist")
+    p = {"categories": cats, "purity": purity, "atleast": "%dx%d" % (w, h), "ratios": ratio, "page": page,
+         "sorting": sort, "order": "asc" if f.get("order") == "asc" else "desc"}
+    if sort == "toplist":
+        p["topRange"] = f.get("range") or "1M"
+    if sort == "random" and f.get("seed"):
+        SEED[0] = f["seed"]
+    if f.get("color"):
+        p["colors"] = f["color"]
+    if q:
+        p["q"] = q
+    if k.get("wallhaven"):
+        p["apikey"] = k["wallhaven"]
+    # Wallhaven always answers 24 per page: fetch the one or two of its pages that hold our page of PER
+    start = (page - 1) * PER
+    rows, total = [], 0
+    for wp in range(start // 24 + 1, (start + PER - 1) // 24 + 2):
+        p["page"] = wp
+        if SEED[0]:
+            p["seed"] = SEED[0]
+        d = json.loads(get("https://wallhaven.cc/api/v1/search?" + urllib.parse.urlencode(p)))
+        meta = d.get("meta") or {}
+        SEED[0] = meta.get("seed") or SEED[0]
+        total = int(meta.get("total") or 0)
+        if wp == start // 24 + 1:
+            rows += d.get("data", [])[start % 24:]
+        else:
+            rows += d.get("data", [])
+        if len(rows) >= PER or wp >= int(meta.get("last_page") or 1):
+            break
+    d = {"data": rows[:PER], "meta": {"last_page": max(1, -(-total // PER))}}
+    its = [item(i["id"], i["thumbs"]["large"], i["path"], i.get("dimension_x", 0), i.get("dimension_y", 0),
+                " ".join(t.get("name", "") for t in i.get("tags", [])[:3])) for i in d.get("data", [])]
+    return its, (d.get("meta") or {}).get("last_page", 1)
+
+
+def unsplash(q, page, res, k, f):
+    if not k.get("unsplash"):
+        raise KeyError("unsplash")
+    w, h = RES[res]
+    o = f.get("orient") or "landscape"
+    if o == "portrait":
+        w, h = h, w
+    p = {"query": q or "wallpaper", "per_page": PER, "page": page, "client_id": k["unsplash"],
+         "order_by": "latest" if f.get("order") == "latest" else "relevant"}
+    if o != "any":
+        p["orientation"] = o
+    if f.get("color"):
+        p["color"] = f["color"]
+    d = json.loads(get("https://api.unsplash.com/search/photos?" + urllib.parse.urlencode(p)))
+    its = [item(i["id"], i["urls"]["small"], i["urls"]["raw"] + "&w=%d&h=%d&fit=crop&fm=jpg&q=85" % (w, h),
+                i.get("width", 0), i.get("height", 0), i.get("alt_description") or "", (i.get("user") or {}).get("name", ""))
+           for i in d.get("results", [])]
+    return its, d.get("total_pages", 1)
+
+
+def pexels(q, page, res, k, f):
+    if not k.get("pexels"):
+        raise KeyError("pexels")
+    w, h = RES[res]
+    o = f.get("orient") or "landscape"
+    if o == "portrait":
+        w, h = h, w
+    p = {"per_page": PER, "page": page}
+    if o != "any":
+        p["orientation"] = o
+    if f.get("color"):
+        p["color"] = f["color"]
+    if not q and (f.get("color") or o != "landscape"):
+        q = "wallpaper"                     # curated takes no filters
+    if q:
+        p["query"] = q
+    url = ("https://api.pexels.com/v1/search?" if q else "https://api.pexels.com/v1/curated?") + urllib.parse.urlencode(p)
+    d = json.loads(get(url, {"Authorization": k["pexels"]}))
+    its = [item(i["id"], i["src"]["large"], i["src"]["original"] + "?auto=compress&cs=tinysrgb&w=%d&h=%d&fit=crop" % (w, h),
+                i.get("width", 0), i.get("height", 0), i.get("alt") or "", i.get("photographer", ""))
+           for i in d.get("photos", [])]
+    return its, max(1, -(-d.get("total_results", 0) // PER))
+
+
+def catalog(name, q, page, res, k, fl):
+    c = CATALOGS[name]
+    os.makedirs(CACHE, exist_ok=True)
+    f = os.path.join(CACHE, name + ".json")
+    if not os.path.exists(f) or time.time() - os.path.getmtime(f) > 6 * 3600:
+        data = get(c[0], timeout=30)
+        json.loads(data)
+        open(f + ".tmp", "wb").write(data); os.replace(f + ".tmp", f)
+    words = [w for w in q.lower().split() if w]
+    group = (fl.get("color") or "").lower()
+    rows = json.load(open(f))
+    if fl.get("sort") == "newest":
+        rows.sort(key=lambda i: str(i.get("mtime", "")), reverse=True)
+    out = []
+    for i in rows:
+        if group and group not in [str(g).lower() for g in (i.get("color_groups") or [])]:
+            continue
+        fn = str(i.get("filename", ""))
+        hay = (fn + " " + " ".join(i.get("color_groups") or [])).lower()
+        if any(w not in hay for w in words):
+            continue
+        dims = str(i.get("resolution", "")).split("x")
+        w = int(dims[0]) if dims[0].isdigit() else 0
+        h = int(dims[1]) if len(dims) > 1 and dims[1].isdigit() else 0
+        base = re.sub(r"\.[^.]+$", "", fn)
+        enc = lambda s: "/".join(urllib.parse.quote(p) for p in s.split("/"))
+        out.append(item(base, c[1] + enc(str(i.get("thumbnail") or i.get("preview") or fn)),
+                        (c[2] if len(c) > 2 else c[1]) + enc(fn), w, h, re.sub(r"[-_]+", " ", base).title()))
+    pages = max(1, -(-len(out) // PER))
+    return out[(page - 1) * PER: page * PER], pages
+
+
+SEED = [""]
+
+
+def search(a):
+    prov, page, res, rest = a[0], max(1, int(a[1])), a[2] if a[2] in RES else "1080p", a[3:]
+    global PER
+    f = {}
+    if len(rest) >= 2 and rest[0] == "-n":
+        PER = max(4, min(48, int(rest[1]))); rest = rest[2:]
+    if len(rest) >= 2 and rest[0] == "-f":
+        try:
+            f = json.loads(rest[1]) or {}
+        except ValueError:
+            f = {}
+        rest = rest[2:]
+    q = " ".join(rest).strip()
+    fn = {"wallhaven": wallhaven, "unsplash": unsplash, "pexels": pexels}.get(prov)
+    try:
+        its, pages = fn(q, page, res, keys(), f) if fn else catalog(prov, q, page, res, keys(), f)
+        print(json.dumps({"items": its, "pages": pages, "seed": SEED[0], "error": ""}))
+    except KeyError as e:
+        print(json.dumps({"items": [], "pages": 0, "error": "nokey", "provider": str(e).strip("'")}))
+    except Exception as e:
+        print(json.dumps({"items": [], "pages": 0, "error": str(e)[:200]}))
+
+
+def download(url, d, name):
+    d = os.path.expanduser(d)
+    os.makedirs(d, exist_ok=True)
+    name = re.sub(r"[^A-Za-z0-9._@-]+", "-", name).strip("-")[:120] or "wallpaper"
+    path_ext = os.path.splitext(urllib.parse.urlparse(url).path)[1].lower()
+    data = get(url, timeout=120)
+    ext = ".png" if data[:8] == b"\x89PNG\r\n\x1a\n" else ".webp" if data[8:12] == b"WEBP" else \
+          ".jpg" if data[:3] == b"\xff\xd8\xff" else (path_ext if path_ext in (".jpg", ".jpeg", ".png", ".webp") else None)
+    if not ext:
+        print("not an image", file=sys.stderr); return 1
+    out = os.path.join(d, name + ext)
+    open(out + ".part", "wb").write(data)
+    os.replace(out + ".part", out)
+    print(out)
+    return 0
+
+
+def main(a):
+    if len(a) >= 3 and a[0] == "search":
+        search(a[1:]); return 0
+    if len(a) == 4 and a[0] == "download":
+        try:
+            return download(a[1], a[2], a[3])
+        except Exception as e:
+            print(str(e)[:200], file=sys.stderr); return 1
+    if len(a) == 3 and a[0] == "setkey":
+        try:
+            k = json.load(open(KEYS))
+        except Exception:
+            k = {}
+        k[a[1]] = a[2].strip()
+        os.makedirs(os.path.dirname(KEYS), exist_ok=True)
+        fd = os.open(KEYS + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(k, f, indent=1)
+        os.replace(KEYS + ".tmp", KEYS)
+        return 0
+    if a == ["keys"]:
+        k = keys(); print(json.dumps({p: bool(k.get(p)) for p in ("wallhaven", "unsplash", "pexels")})); return 0
+    print(__doc__); return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

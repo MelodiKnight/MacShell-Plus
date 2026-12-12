@@ -176,7 +176,7 @@ Scope {
                 // the Installer's icon (the same one the Dock shows)
                 Image {
                     x: 24; y: 58; width: 60; height: 60
-                    source: Quickshell.iconPath("application-x-alpm-package", "package-x-generic")
+                    source: Icons.path("application-x-alpm-package", "package-x-generic")
                     sourceSize: Qt.size(120, 120)
                     smooth: true; mipmap: true
                 }

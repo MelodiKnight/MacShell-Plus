@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Toggle MacShell light/dark mode. MacShell only reads settings.json at startup, so it is restarted.
+set -u
+f="$HOME/.config/macbar/settings.json"
+python3 -I - "$f" <<'PY'
+import json, sys, os, tempfile
+p = sys.argv[1]
+d = json.load(open(p))
+dark = not d.get("darkMode", True)
+d["darkMode"] = dark
+d["appearanceMode"] = "dark" if dark else "light"
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(p))
+with os.fdopen(fd, "w") as fh: json.dump(d, fh, indent=2)
+os.replace(tmp, p)
+PY
+pids=$(pgrep -u "$(id -u)" -f '(^|/)(qs|quickshell) (.* )?-c MacShell( |$)')
+[ -n "$pids" ] && kill $pids
+for _ in $(seq 25); do pgrep -u "$(id -u)" -f '(^|/)(qs|quickshell) (.* )?-c MacShell( |$)' >/dev/null || break; sleep 0.2; done
+setsid -f sh "$HOME/.local/bin/macshell-start" >/dev/null 2>&1

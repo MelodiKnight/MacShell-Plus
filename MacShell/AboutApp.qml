@@ -1,4 +1,4 @@
-//0.5.3// About This Linux — the "About This Mac" window for MacShell.
+//0.5.3.1// About This Linux — the "About This Mac" window for MacShell.
 //
 //   qs -c MacShell ipc call about open | close | toggle        (the Apple menu's "About This Linux" opens it too)
 //
@@ -82,7 +82,7 @@ Scope {
         var names = [info.logo, (info.osid || "") + "-logo", info.osid, "distributor-logo", "start-here"];
         for (var i = 0; i < names.length; i++) {
             if (!names[i]) continue;
-            var p = Quickshell.iconPath(names[i], true);
+            var p = Icons.path(names[i], true);
             if (p) return p;
         }
         return "";
@@ -344,7 +344,7 @@ Scope {
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
-                    text: "Linux® is a registered trademark of Linus Torvalds.\nMacShell 0.5.3"
+                    text: "Linux® is a registered trademark of Linus Torvalds.\nMacShell 0.5.3.1"
                     color: pal.text3
                     font.family: root.fontForWeight(Font.Normal, root.fam); font.pixelSize: 10
                     lineHeight: 1.1

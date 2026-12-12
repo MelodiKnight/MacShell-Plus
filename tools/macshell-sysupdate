@@ -1,0 +1,33 @@
+#!/bin/sh
+# macshell-sysupdate: system updates for MacShell's top-bar updates button (Arch Linux and its derivatives).
+#   macshell-sysupdate count   print how many updates are waiting (repositories, plus the AUR when yay or paru is installed)
+#   macshell-sysupdate run     install them; meant to run inside a terminal
+helper=
+for h in yay paru; do
+    if command -v "$h" >/dev/null 2>&1; then helper=$h; break; fi
+done
+
+pending() {
+    checkupdates
+    [ -z "$helper" ] || "$helper" -Qua
+}
+
+upgrade() {
+    case "$helper" in
+        yay)  yay -Syu --combinedupgrade=false ;;
+        paru) paru -Syu ;;
+        *)    sudo pacman -Syu ;;
+    esac
+}
+
+case "${1:-}" in
+    count) pending 2>/dev/null | grep -c . || : ;;
+    run)
+        printf '\033]0;System Update\007'
+        upgrade; rc=$?
+        if [ "$rc" -eq 0 ]; then msg="Done."; else msg="The update stopped with code $rc."; fi
+        printf '\n%s Press Enter to close.\n' "$msg"
+        read -r _
+        exit "$rc" ;;
+    *) echo "usage: macshell-sysupdate count|run" >&2; exit 2 ;;
+esac

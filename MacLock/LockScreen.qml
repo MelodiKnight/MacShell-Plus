@@ -19,6 +19,9 @@ Item {
     readonly property string fam: "Open Runde"
     readonly property string famDisplay: fam
     readonly property bool leaving: st.unlocking
+    // local patch: the wallpaper is drawn by Backdrop.qml on an Overlay layer below this (transparent) lock surface,
+    // so face-unlock's bubble can show above it; the scene below is then only rendered for the glass to refract
+    property bool externalBackdrop: false
 
     focus: true
 
@@ -34,7 +37,7 @@ Item {
     Behavior on opacity { NumberAnimation { duration: ls.leaving ? 420 : 650; easing.type: Easing.OutQuint } }
 
     // ═════════════ BACKDROP ═════════════
-    Rectangle { anchors.fill: parent; color: "#0b0b10" }
+    Rectangle { anchors.fill: parent; color: "#0b0b10"; visible: !ls.externalBackdrop }
 
     Item {
         id: scene
@@ -158,6 +161,7 @@ Item {
     ShaderEffectSource {
         id: sceneTex
         sourceItem: scene
+        hideSource: ls.externalBackdrop
         // with a video wallpaper the scene changes every frame: the glass copy refreshes at 12 fps instead
         // (blur + every glass shader re-running 30-60x a second was the main GPU cost on the lock screen)
         live: !wallVideo.active && !canvasLoader.active
@@ -185,6 +189,13 @@ Item {
         live: true
         mipmap: true
         visible: false
+    }
+    // with the external backdrop the scene is hidden: the album background still has to show on this surface
+    ShaderEffectSource {
+        anchors.fill: parent
+        sourceItem: ls.externalBackdrop ? artBg : null
+        visible: ls.externalBackdrop && artBg.visible
+        live: true
     }
 
     // ═════════════ STATUS (top right) ═════════════
@@ -433,6 +444,7 @@ Item {
                 Text {
                     anchors.right: parent.right; anchors.rightMargin: 14 * ls.u; y: 13 * ls.u
                     text: ls.notifAge(nc.time); color: Qt.rgba(1, 1, 1, 0.6); font.family: ls.fam; font.pixelSize: 12 * ls.u
+                    opacity: 1 - ncX.opacity       // makes room for the hover X
                 }
                 // one MouseArea for tap AND swipe: it keeps the pointer for the whole drag (preventStealing), and the card
                 // is only cleared when the button is actually released — an interrupted drag springs back
@@ -472,6 +484,26 @@ Item {
                     onCanceled: { dragging = false; snapBack.restart(); }
                     onClicked: if (Math.abs(nc.dragX) < 2) ls.askPassword()
                 }
+                // local addition: an X on hover clears just this notification (same as swiping it away)
+                Rectangle {
+                    id: ncX
+                    anchors.right: parent.right; anchors.rightMargin: 10 * ls.u
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 24 * ls.u; height: width; radius: width / 2
+                    color: Qt.rgba(1, 1, 1, ncXMa.containsMouse ? 0.32 : 0.18)
+                    opacity: (ncMa.containsMouse || ncXMa.containsMouse) && !ncMa.dragging && !nc.gone ? 1 : 0
+                    visible: opacity > 0
+                    Behavior on opacity { NumberAnimation { duration: 140 } }
+                    Behavior on color { ColorAnimation { duration: 120 } }
+                    Glyph { anchors.centerIn: parent; width: 11 * ls.u; height: width; kind: "close"; color: "white" }
+                    MouseArea {
+                        id: ncXMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: { ls.st.poke(); snapBack.stop(); flyOff.to = nc.width + 60 * ls.u; flyOff.restart(); }
+                    }
+                }
             }
         }
         // "+N more": the rest, stacked under the last card
@@ -508,9 +540,10 @@ Item {
             }
         ]
         height: dateTxt.implicitHeight + timeItem.y - dateTxt.height + timeItem.height
-        opacity: ls.shown && !ls.leaving ? 1 : 0
+        // local patch: fades out while face-unlock's bubble is up (the lock surface is always drawn above the bubble)
+        opacity: ls.shown && !ls.leaving && !ls.st.faceBubble ? 1 : 0
         Behavior on y { NumberAnimation { duration: ls.leaving ? 420 : 650; easing.type: Easing.OutQuint } }
-        Behavior on opacity { NumberAnimation { duration: ls.leaving ? 300 : 650; easing.type: Easing.OutQuint } }
+        Behavior on opacity { NumberAnimation { duration: ls.leaving ? 300 : (ls.st.faceBubble ? 220 : 650); easing.type: Easing.OutQuint } }
 
         MorphText {
             id: dateTxt
@@ -1165,7 +1198,7 @@ Item {
         '  r=$(jq -nc --arg l "$l" "{syncedLyrics: \\$l}"); }',
         'ne "$a $bare" || ne "$bare"',
         // ── 2. LRCLIB (rate-limited per second: wait and retry briefly), length-checked too
-        'ua="MacLock/1.0 (https://github.com/0-ss/Macshell)"; api=https://lrclib.net/api',
+        'ua="MacLock/1.0 (https://github.com/MelodiKnight/MacShell-Plus)"; api=https://lrclib.net/api',
         'req() { n=0; while [ $n -lt 2 ]; do code=$(curl -s --max-time 8 -A "$ua" -o "$tmp" -w "%{http_code}" -G "$@"); case "$code" in 200) answered=1; return 0;; 404) answered=1; return 1;; 429) n=$((n+1)); sleep 1.5;; *) return 1;; esac; done; return 1; }',
         'pick=\'[.[] | select(.syncedLyrics != null or .plainLyrics != null) | select($d == 0 or (((.duration // 0) - $d) | fabs) <= 4)] | ([.[] | select(.syncedLyrics != null)][0] // .[0]) // empty\'',
         'lsearch() { req "$api/search" "$@" && r=$(jq -c --argjson d "$d" "$pick" "$tmp"); }',
@@ -1650,7 +1683,7 @@ Item {
         MorphText {
             horizontalAlignment: Text.AlignHCenter
             anchors.horizontalCenter: parent.horizontalCenter
-            text: ls.st.message !== "" ? ls.st.message : I18n.tr("Enter your password to unlock")
+            text: ls.st.message !== "" ? ls.st.message : (ls.st.faceAvailable ? I18n.tr("Enter your password or press Enter for face unlock") : I18n.tr("Enter your password to unlock"))
             color: ls.st.message !== "" ? Qt.rgba(1, 0.78, 0.76, 0.95) : Qt.rgba(1, 1, 1, 0.55)
             font.family: ls.fam; font.pixelSize: 12 * ls.u
             opacity: ls.st.engaged || ls.st.message !== "" ? 1 : 0
@@ -1696,5 +1729,29 @@ Item {
             last = Qt.point(mouse.x, mouse.y);
         }
         onClicked: { ls.forceActiveFocus(); ls.st.poke(); }
+    }
+
+    // face-unlock status pill at the top (local patch: reads face-unlock's lock-text through st.faceText)
+    Item {
+        id: facePill
+        z: 50
+        readonly property bool on: ls.st.facePill && ls.isPrimary && !ls.leaving && ls.st.faceWatch && ls.st.faceText !== ""
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: on ? 28 * ls.u : -height - 10 * ls.u
+        width: faceLabel.implicitWidth + 44 * ls.u
+        height: 44 * ls.u
+        opacity: on ? 1 : 0
+        scale: on ? 1 : 0.85
+        Behavior on y { NumberAnimation { duration: 520; easing.type: Easing.OutQuint } }
+        Behavior on opacity { NumberAnimation { duration: 300 } }
+        Behavior on scale { NumberAnimation { duration: 520; easing.type: Easing.OutBack } }
+        Behavior on width { NumberAnimation { duration: 300; easing.type: Easing.OutQuint } }
+        Glass { anchors.fill: parent; src: glassTex; frame: ls; cornerR: height / 2; thickness: 20; tint: 0.42; shadowAmt: 0.35 }
+        Text {
+            id: faceLabel
+            anchors.centerIn: parent
+            text: ls.st.faceText
+            color: "white"; font.family: ls.fam; font.pixelSize: 15 * ls.u; font.weight: Font.DemiBold
+        }
     }
 }

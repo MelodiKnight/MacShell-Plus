@@ -6,6 +6,9 @@ hl.on("hyprland.start", function()
     -- Install/update Hypridle's before_sleep_cmd hook (lid close is covered when it suspends).
     hl.exec_cmd("sh ~/.config/quickshell/MacLock/enable-sleep-lock.sh")
     hl.exec_cmd("sh ~/.local/bin/macshell-start")
+    -- the icon / pointer theme picked in Settings > Icons & Cursor (does nothing until one was picked)
+    hl.exec_cmd("sh -c '[ -f ~/.config/macshell/theme.json ] && ~/.local/bin/macshell-theme apply'")
+    hl.exec_cmd("sh -c 'sleep 20; [ -f ~/.config/macshell/theme.json ] && nice -n 15 ~/.local/bin/macshell-theme fix-icons --quiet'")
 end)
 -- The Settings window floats and centres itself: the shell registers its own window rule at start-up, so this file needs none.
 
@@ -47,4 +50,39 @@ end
 
 -- MacLock (lock screen)
 hl.bind("SUPER + L",          hl.dsp.exec_cmd("sh ~/.config/quickshell/MacLock/lock-via-ipc.sh"))
+
+-- ── MacShell Plus ──
+-- blur behind the workspace overview and the low battery popup
+hl.layer_rule({ name = "macoverview", match = { namespace = "macoverview" }, blur = true, ignore_alpha = 0.3, no_anim = true })
+hl.layer_rule({ name = "macbattery",  match = { namespace = "macbattery"  }, blur = true, ignore_alpha = 0.3, no_anim = true })
+
+-- Each of these replaces an earlier bind on the same key. Do not want one? Delete its line.
+-- (install.sh writes this file again on every update: keep your own binds in hyprland.lua, after require("macshell").)
+local plus_binds = {
+    { "SUPER + Escape",           qs .. "settings toggle",         "MacShell: System Settings" },
+    { "SUPER + Tab",              qs .. "overview toggle",         "MacShell: Workspace overview (type to search)" },
+    { "ALT + SHIFT + TAB",        qs .. "switcher prev",           "MacShell: Switcher previous" },
+    { "SUPER + N",                qs .. "notifications open",      "MacShell: Notification Center" },
+    { "SUPER + SHIFT + N",        qs .. "notifications clear",     "MacShell: Clear notifications" },
+    { "SUPER + A",                qs .. "controlcenter toggle",    "MacShell: Control Center" },
+    { "SUPER + K",                qs .. "clock open",              "MacShell: Clock app" },
+    { "SUPER + G",                qs .. "gaming toggle",           "MacShell: Game Mode" },
+    { "SUPER + SHIFT + E",        qs .. "widgets toggle",          "MacShell: Toggle widget edit mode" },
+    { "CTRL + SUPER + T",         qs .. "wallpapers toggle",       "MacShell: Wallpaper picker" },
+    { "SUPER + SHIFT + S",        qs .. "screenshot region",       "MacShell: Screenshot region" },
+    { "SUPER + SHIFT + W",        qs .. "screenshot window",       "MacShell: Screenshot window" },
+    { "SHIFT + Print",            qs .. "screenshot screen",       "MacShell: Screenshot full screen" },
+    { "CTRL + SUPER + SHIFT + D", "sh -c '~/.local/bin/macshell-darkmode-toggle'", "MacShell: Toggle light / dark" },
+    { "CTRL + SUPER + R",         "sh ~/.local/bin/macshell-restart", "MacShell: Restart the shell" },
+}
+for _, b in ipairs(plus_binds) do
+    pcall(hl.unbind, b[1])
+    hl.bind(b[1], hl.dsp.exec_cmd(b[2]), { description = b[3] })
+end
+-- tap Super alone: workspace overview (a release bind: it does not fire after Super + another key)
+pcall(hl.unbind, "SUPER_L")
+hl.bind("SUPER_L", hl.dsp.exec_cmd(qs .. "overview toggle"), { release = true, description = "MacShell: Workspace overview (tap Super)" })
+
+-- follow apps that ask for attention (a link clicked in an app brings the browser forward)
+hl.config({ misc = { focus_on_activate = true } })
 -- <<< MacShell module <<<

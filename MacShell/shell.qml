@@ -371,6 +371,10 @@ ShellRoot {
     // The Settings toggle governs the app; a manual components.json override wins when present.
     ClockApp { id: clockApp; hub: sharedHub; appEnabled: clockApp.manualOverride ? clockApp.manualVal : macBar.clockAppEnabled }
     AboutApp { id: aboutApp; hub: sharedHub }
+    // workspace overview (Super+Tab): qs -c MacShell ipc call overview toggle   [local addition]
+    MacOverview { id: macOverview; hub: sharedHub; bar: macBar }
+    // low battery popup: qs -c MacShell ipc call battery test 10   [local addition]
+    MacBattery { id: macBattery; hub: sharedHub; bar: macBar }
 
     Component.onCompleted: {
         sharedHub.bar = macBar;
@@ -409,7 +413,7 @@ ShellRoot {
         function close(): void { macBar.notifPopRequest(false); }
         function clear(): void { macBar.notifClearAnimated(); }
         // the lock screen: a notification swiped away
-        function dismiss(id: int): void { macBar.notifDelete(id); macBar.notifUnread = Math.max(0, macBar.notifUnread - 1); }
+        function dismiss(id: int): void { macBar.notifDelete(id); }     // notifDelete keeps the unread count right
     }
     // qs -c MacShell ipc call gaming toggle | on | off
     IpcHandler {

@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+# macshell-desk-paste — MacShell desktop file transfer helper.
+#   macshell-desk-paste paste DEST [CUTLIST]   paste the clipboard's files (text/uri-list, gnome copied files, or an image) into DEST
+#   macshell-desk-paste put DEST copy|move URI...   copy / move the given file:// URIs (or paths) into DEST (drag and drop)
+# Prints every created path, one per line. A name that is taken gets " 2", " 3", ... (before the extension).
+# CUTLIST: newline-separated paths MacShell itself cut (Ctrl+X); when the clipboard holds exactly those, they are moved.
+import os, shutil, subprocess, sys, time
+from urllib.parse import unquote, urlparse
+
+
+def run(args, binary=False):
+    try:
+        r = subprocess.run(args, capture_output=True, timeout=5)
+        return r.stdout if binary else r.stdout.decode("utf-8", "replace")
+    except Exception:
+        return b"" if binary else ""
+
+
+def to_path(u):
+    u = u.strip()
+    if not u or u.startswith("#"):
+        return None
+    if u.startswith("file://"):
+        return unquote(urlparse(u).path)
+    if u.startswith("/"):
+        return u
+    return None
+
+
+def split_ext(name, isdir):
+    if isdir:
+        return name, ""
+    base, ext = os.path.splitext(name)
+    if base == "" or base.startswith(".") and ext == "":
+        return name, ""
+    if base.endswith(".tar"):
+        return base[:-4], ".tar" + ext
+    return base, ext
+
+
+def free_name(dest, name, isdir):
+    if not os.path.lexists(os.path.join(dest, name)):
+        return os.path.join(dest, name)
+    base, ext = split_ext(name, isdir)
+    n = 2
+    while True:
+        cand = os.path.join(dest, "%s %d%s" % (base, n, ext))
+        if not os.path.lexists(cand):
+            return cand
+        n += 1
+
+
+def transfer(src, dest, move):
+    src = os.path.normpath(src)
+    if not os.path.lexists(src):
+        return None
+    isdir = os.path.isdir(src) and not os.path.islink(src)
+    if move and os.path.dirname(src) == os.path.normpath(dest):
+        return None                                    # already here
+    if isdir and (os.path.normpath(dest) + "/").startswith(src + "/"):
+        return None                                    # a folder into itself
+    target = free_name(dest, os.path.basename(src), isdir)
+    try:
+        if move:
+            shutil.move(src, target)
+        elif isdir:
+            shutil.copytree(src, target, symlinks=True)
+        else:
+            shutil.copy2(src, target, follow_symlinks=False)
+    except Exception as e:
+        print("error: %s: %s" % (src, e), file=sys.stderr)
+        return None
+    return target
+
+
+def paste(dest, cutlist):
+    types = run(["wl-paste", "--list-types"]).split()
+    paths, move = [], False
+    if "text/uri-list" in types:
+        paths = [p for p in map(to_path, run(["wl-paste", "-n", "-t", "text/uri-list"]).splitlines()) if p]
+        if "application/x-kde-cutselection" in types:
+            move = run(["wl-paste", "-n", "-t", "application/x-kde-cutselection"]).strip() == "1"
+    elif "x-special/gnome-copied-files" in types:
+        lines = run(["wl-paste", "-n", "-t", "x-special/gnome-copied-files"]).splitlines()
+        if lines:
+            move = lines[0].strip() == "cut"
+            paths = [p for p in map(to_path, lines[1:]) if p]
+    if paths:
+        cut = set(os.path.normpath(p) for p in cutlist if p)
+        if cut and set(os.path.normpath(p) for p in paths) == cut:
+            move = True
+        out = [t for t in (transfer(p, dest, move) for p in paths) if t]
+        if move and out:
+            subprocess.run(["wl-copy", "--clear"])     # a cut is pasted once
+        return out
+    # no files: a picture (a screenshot) becomes a file, like pasting into Finder would on macOS via Preview
+    for mime, ext in (("image/png", ".png"), ("image/jpeg", ".jpg"), ("image/webp", ".webp")):
+        if mime in types:
+            data = run(["wl-paste", "-n", "-t", mime], binary=True)
+            if data:
+                target = free_name(dest, time.strftime("Pasted Image %Y-%m-%d at %H.%M.%S") + ext, False)
+                with open(target, "wb") as f:
+                    f.write(data)
+                return [target]
+    return []
+
+
+def main():
+    if len(sys.argv) < 3:
+        print(__doc__ or "usage", file=sys.stderr)
+        return 2
+    cmd, dest = sys.argv[1], sys.argv[2]
+    if cmd == "paste":
+        cutlist = sys.argv[3].split("\n") if len(sys.argv) > 3 else []
+        out = paste(dest, cutlist)
+    elif cmd == "put" and len(sys.argv) > 3:
+        move = sys.argv[3] == "move"
+        out = [t for t in (transfer(p, dest, move) for p in map(to_path, sys.argv[4:]) if p) if t]
+    else:
+        return 2
+    for t in out:
+        print(t)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,12 @@
+#!/bin/sh
+# macshell-restart: kill MacShell (and its crash-restart supervisor) and start it fresh.
+# Bound to Ctrl+Super+R in MacShell mode (macmode/macshell.lua). Works if the shell is frozen or gone.
+U=$(id -u)
+# stop the supervisor first so it does not race us restarting qs (patterns anchored: see macshell-start notes)
+pkill -u "$U" -f '^sh .*/macshell-start( |$)' 2>/dev/null
+pkill -u "$U" -f '^qs -c MacShell$' 2>/dev/null
+i=0
+while pgrep -u "$U" -f '^qs -c MacShell$' >/dev/null 2>&1 && [ "$i" -lt 20 ]; do i=$((i + 1)); sleep 0.1; done
+pkill -KILL -u "$U" -f '^qs -c MacShell$' 2>/dev/null
+setsid -f sh "$HOME/.local/bin/macshell-start" >/dev/null 2>&1 </dev/null
+command -v notify-send >/dev/null 2>&1 && (sleep 3; notify-send -a MacShell "MacShell" "Restarted") >/dev/null 2>&1 &

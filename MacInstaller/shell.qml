@@ -22,7 +22,7 @@ Scope {
     readonly property string binDir: home + "/.local/bin"
     readonly property string dataDir: (Quickshell.env("XDG_DATA_HOME") || (home + "/.local/share")) + "/macshell"
     readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || (home + "/.local/state")) + "/macshell"
-    readonly property string projectUrl: "https://github.com/0-ss/MacShell"
+    readonly property string projectUrl: "https://github.com/MelodiKnight/MacShell-Plus"
     readonly property string bindHelpUrl: projectUrl + "#hyprland-configuration-lua"
     property string windowTitle: "MacShell Installer"
 

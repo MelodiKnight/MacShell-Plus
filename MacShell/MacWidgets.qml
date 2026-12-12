@@ -486,6 +486,8 @@ Scope {
     property real wxLat: 0
     property real wxLon: 0
     property string wxPlace: ""
+    property string wxSource: ""            // how the automatic location was found (shown in Settings > Widgets)
+    property int wxAccuracy: 0
     property var wxHourly: []
     property var wxDaily: []
 
@@ -526,9 +528,9 @@ Scope {
 
     function refresh() {
         if (!ready || count("weather") === 0) return;
-        if (locProc.running || geoProc.running || wxProc.running) return;
+        if (locProc.running || geoProc.running || wxProc.running || wifiProc.running) return;
         if (locMode === "city" && cityName.trim() !== "") { geoProc.running = true; }
-        else { locProc.running = true; }
+        else { wifiProc.running = true; }      // Wi-Fi positioning first; IP lookup only when that cannot tell
     }
     function refreshSoon() { if (ready) refreshDebounce.restart(); }
     Timer { id: refreshDebounce; interval: 700; onTriggered: root.refresh() }
@@ -571,6 +573,27 @@ Scope {
         }
     }
 
+    // automatic location, precise: nearby Wi-Fi access points -> BeaconDB (wifi-locate.py, local addition).
+    // The IP lookup below is only city-level (it finds your provider, not you): it is the fallback.
+    Process {
+        id: wifiProc
+        command: ["python3", decodeURIComponent(Qt.resolvedUrl("wifi-locate.py").toString().replace("file://", ""))]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    var o = JSON.parse(text);
+                    if (o.lat === undefined) throw "no position";
+                    root.wxLat = Number(o.lat); root.wxLon = Number(o.lon);
+                    root.wxPlace = o.place || root.wxPlace || "Current Location";
+                    root.wxSource = o.source === "google" ? "Google Wi-Fi" : "BeaconDB Wi-Fi";
+                    root.wxAccuracy = o.accuracy || 0;
+                    root.wxLocated = true;
+                    wxProc.running = true;
+                } catch (err) { locProc.running = true; }
+            }
+        }
+        onExited: (code) => { if (code !== 0 && !locProc.running && !wxProc.running) locProc.running = true; }
+    }
     // automatic location (IP): ipwho.is, falling back to ipapi.co
     Process {
         id: locProc
@@ -584,6 +607,7 @@ Scope {
                     if (o.latitude === undefined) throw "no position";
                     root.wxLat = Number(o.latitude); root.wxLon = Number(o.longitude);
                     root.wxPlace = o.city || o.region || o.country || "Current Location";
+                    root.wxSource = "IP address"; root.wxAccuracy = 0;
                     root.wxLocated = true;
                     wxProc.running = true;
                 } catch (err) { root.wxFail("location lookup failed"); console.log("[macwidgets] location:", err, text.substring(0, 120)); }
@@ -884,5 +908,6 @@ Scope {
         target: "widgets"
         function refresh(): void { root.refresh(); }
         function edit(on: bool): void { root.editing = on; }
+        function toggle(): void { root.editing = !root.editing; }
     }
 }

@@ -156,7 +156,7 @@ Scope {
                             var cl = w.c;
                             if (!cl) return "";
                             var e = cl.class ? DesktopEntries.heuristicLookup(cl.class) : null;
-                            return e && e.icon ? Quickshell.iconPath(e.icon, true) : "";
+                            return e && e.icon ? Icons.path(e.icon, true) : "";
                         }
                     }
                     MorphText {
