@@ -928,7 +928,7 @@ Scope {
                         SButton {
                             t: pal
                             text: I18n.tr("Update")
-                            onClicked: { if (root.bar) root.bar.openUpdateLink(); }
+                            onClicked: { if (root.bar) root.bar.runUpdate(); }
                         }
                         SButton {
                             t: pal
@@ -1548,8 +1548,9 @@ Scope {
                             SButton {
                                 t: pal
                                 visible: root.bar && root.bar.updateState === "available"
-                                text: I18n.tr("Update")
-                                onClicked: { if (root.bar) root.bar.openUpdateLink(); }
+                                opacity: root.bar && root.bar.updateRunning ? 0.5 : 1
+                                text: root.bar && root.bar.updateRunning ? I18n.tr("Updating…") : I18n.tr("Update")
+                                onClicked: { if (root.bar) root.bar.runUpdate(); }
                             }
                             SButton {
                                 t: pal
@@ -4647,7 +4648,7 @@ Scope {
                             y: 138
                             width: parent.width
                             horizontalAlignment: Text.AlignHCenter
-                            text: I18n.tr("Version 0.5.3.4 \u2022 Hyprland \u2022 Quickshell")
+                            text: I18n.tr("Version 0.5.3.5 \u2022 Hyprland \u2022 Quickshell")
                             color: pal.text2
                             font.family: root.fontForWeight(Font.Normal, pal.fam)
                             font.pixelSize: 12

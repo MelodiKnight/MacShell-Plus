@@ -194,9 +194,10 @@ Scope {
     // The choice is made by worst-case contrast (white text on the brightest part vs dark text on the darkest part, spread
     // included), with hysteresis so it never flickers, and falls back to the system look when both read equally well.
     // ═════════ UPDATE CHECK ═════════
-    // Only ASKS whether a newer MacShell exists (assets/check-update.sh: the latest release, else VERSION on the main branch of
-    // github.com/MelodiKnight/MacShell-Plus, compared with the VERSION file of this install). It never downloads or installs anything:
-    // the "Update" button just opens updateUrl in the browser.
+    // ASKS whether a newer MacShell exists (assets/check-update.sh: the latest release, else VERSION on the main branch of
+    // github.com/MelodiKnight/MacShell-Plus, compared with the VERSION file of this install). The "Update" button then installs it:
+    // `macshell-update update` in the terminal (Settings › Apps › Terminal), so the progress is visible; the shell reloads by itself
+    // when its files change. Without macshell-update (an old or manual install) it opens updateUrl in the browser instead.
     readonly property string updateScript: decodeURIComponent(String(Qt.resolvedUrl("assets/check-update.sh")).replace(/^file:\/\//, ""))
     property string updateUrl: "https://github.com/MelodiKnight/MacShell-Plus/releases/latest"     // ← the link the "Update" button opens
     property bool updateChecking: false
@@ -212,6 +213,22 @@ Scope {
         updateProc.running = true;
     }
     function openUpdateLink() { Quickshell.execDetached(["xdg-open", updateUrl]); }
+    readonly property bool updateRunning: updateRunProc.running
+    function runUpdate() {
+        if (updateRunProc.running) return;
+        updateDialogOpen = false;
+        updateRunProc.command = ["sh", "-c",
+            "u=$(command -v macshell-update || ls \"$HOME/.local/share/macshell/bin/macshell-update\" 2>/dev/null); " +
+            "[ -n \"$u\" ] || { xdg-open \"$2\"; exit 0; }; " +
+            "exec \"$1\" -e sh -c '\"$0\" update; s=$?; echo; [ $s -eq 0 ] && echo \"MacShell is updated. You can close this window.\" || echo \"The update failed (see above).\"; " +
+            "printf \"Press Enter to close \"; read x' \"$u\"",
+            "sh", terminal || "kitty", updateUrl];
+        updateRunProc.running = true;
+    }
+    Process {
+        id: updateRunProc
+        onExited: (code, status) => root.checkForUpdates(false)    // finished (or the terminal closed): check again
+    }
     Process {
         id: updateProc
         stdout: StdioCollector {
