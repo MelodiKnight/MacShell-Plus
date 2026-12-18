@@ -52,9 +52,10 @@ end
 hl.bind("SUPER + L",          hl.dsp.exec_cmd("sh ~/.config/quickshell/MacLock/lock-via-ipc.sh"))
 
 -- ── MacShell Plus ──
--- blur behind the workspace overview and the low battery popup
+-- blur behind the workspace overview, the low battery popup and the second screen picker
 hl.layer_rule({ name = "macoverview", match = { namespace = "macoverview" }, blur = true, ignore_alpha = 0.3, no_anim = true })
 hl.layer_rule({ name = "macbattery",  match = { namespace = "macbattery"  }, blur = true, ignore_alpha = 0.3, no_anim = true })
+hl.layer_rule({ name = "macscreens",  match = { namespace = "macscreens"  }, blur = true, ignore_alpha = 0.3, no_anim = true })
 
 -- Each of these replaces an earlier bind on the same key. Do not want one? Delete its line.
 -- (install.sh writes this file again on every update: keep your own binds in hyprland.lua, after require("macshell").)
@@ -72,6 +73,8 @@ local plus_binds = {
     { "SUPER + SHIFT + S",        qs .. "screenshot region",       "MacShell: Screenshot region" },
     { "SUPER + SHIFT + W",        qs .. "screenshot window",       "MacShell: Screenshot window" },
     { "SHIFT + Print",            qs .. "screenshot screen",       "MacShell: Screenshot full screen" },
+    { "CTRL + SUPER + P",         qs .. "screens toggle",          "MacShell: Second screen (duplicate / extend)" },
+    { "XF86Display",              qs .. "screens toggle",          "MacShell: Second screen (duplicate / extend)" },
     { "CTRL + SUPER + SHIFT + D", "sh -c '~/.local/bin/macshell-darkmode-toggle'", "MacShell: Toggle light / dark" },
     { "CTRL + SUPER + R",         "sh ~/.local/bin/macshell-restart", "MacShell: Restart the shell" },
 }

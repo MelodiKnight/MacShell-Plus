@@ -151,7 +151,7 @@ Scope {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 14; height: 14
                         sourceSize: Qt.size(32, 32)
-                        asynchronous: true; smooth: true
+                        asynchronous: !String(source).startsWith("image://icon/"); smooth: true
                         source: {
                             var cl = w.c;
                             if (!cl) return "";

@@ -81,6 +81,36 @@ Item {
                 onGlassFailed: host.glassState = "failed"
             }
         }
+        // iPhone & AirPods batteries (Tether) [MacShell Plus addition]
+        Component {
+            id: devicesVisual
+            DevicesWidget {
+                tt: host.hub ? host.hub.tether : null
+                tetherOn: host.hub && host.hub.bar ? host.hub.bar.tetherOn : false
+                scaleF: host.widgetScale
+                style: wstyle
+                size: wsize
+                mode: wmode
+                fam: host.fontFamily
+                screenX: v.sx; screenY: v.sy
+                glassReady: host.glassState === "ready"
+                shaderUrl: "file://" + host.glassShaderOut
+                wallUrl: host.fileUrl(host.wallpaperFor(v.sname))
+                wallVideo: host.liveWallVideo
+                wallPaused: host.liveWallPaused
+                screenW: v.sw
+                screenH: v.sh
+                glassOpacity: host.glassOpacity
+                glassBlur: host.glassBlur
+                glassLiquid: host.glassLiquid
+                glassRim: host.glassRim
+                borderTint: host.borderTint
+                glassGrain: host.glassGrain
+                darkGlass: host.darkGlass
+                editing: host.editing
+                onGlassFailed: host.glassState = "failed"
+            }
+        }
         Component {
             id: clockVisual
             ClockWidget {
@@ -182,7 +212,8 @@ Item {
         Loader {
             id: visual
             anchors.fill: parent
-            sourceComponent: wtype === "calendar" ? calendarVisual
+            sourceComponent: wtype === "devices" ? devicesVisual
+                           : wtype === "calendar" ? calendarVisual
                            : (wtype === "clock" ? clockVisual
                            : (wtype === "player" ? playerVisual
                            : (wtype === "image" ? imageVisual : weatherVisual)))

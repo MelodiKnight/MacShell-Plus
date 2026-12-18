@@ -1395,7 +1395,7 @@ Scope {
                             id: pvIcon
                             x: Math.round(18 * previewSheet.k); y: Math.round(2 * previewSheet.k)
                             width: Math.round(76 * previewSheet.k); height: width
-                            asynchronous: true; smooth: true; mipmap: true
+                            asynchronous: !String(source).startsWith("image://icon/"); smooth: true; mipmap: true
                             fillMode: previewSheet.item && previewSheet.item.kind === "Image" ? Image.PreserveAspectCrop : Image.PreserveAspectFit
                             sourceSize: Qt.size(256, 256)
                             source: previewSheet.item ? root.iconSourceFor(previewSheet.item) : ""
@@ -1546,7 +1546,7 @@ Scope {
                                     x: Math.round((parent.width - width) / 2); y: Math.round(8 * glyphSheet.k)
                                     width: Math.round(40 * glyphSheet.k); height: width
                                     sourceSize: Qt.size(width * 2, height * 2)
-                                    asynchronous: true; cache: true; smooth: true
+                                    asynchronous: !String(source).startsWith("image://icon/"); cache: true; smooth: true
                                     fillMode: Image.PreserveAspectFit
                                     source: gcell.modelData !== "" ? gcell.src
                                         : ((glyphSheet.tint !== "" && Icons.path("folder_color_" + glyphSheet.tint, true) !== "") ? Icons.path("folder_color_" + glyphSheet.tint, true)
@@ -1631,7 +1631,7 @@ Scope {
                             x: Math.round((parent.width - width) / 2); y: Math.round(2 * emojiSheet.k)
                             width: hero.isz; height: hero.isz
                             sourceSize: Qt.size(width * 2, height * 2)
-                            asynchronous: true; cache: true; smooth: true; mipmap: true
+                            asynchronous: !String(source).startsWith("image://icon/"); cache: true; smooth: true; mipmap: true
                             fillMode: Image.PreserveAspectFit
                             source: emojiSheet.items.length > 0 ? root.iconSourceFor(emojiSheet.items[0]) : ""
                         }

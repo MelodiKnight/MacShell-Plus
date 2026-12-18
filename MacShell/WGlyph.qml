@@ -135,6 +135,21 @@ Canvas {
             ctx.beginPath(); ctx.arc(9, 8.4, 5, 0.12, PI - 0.12, false); ctx.stroke();
             line(9, 13.4, 9, 16); line(6.2, 16, 11.8, 16);
             if (flag) line(2.5, 2.5, 15.5, 15.5);
+        } else if (k === "bananadrop") {    // MacShell Plus: BananaDrop (AirDrop-style rings)
+            for (var ri = 0; ri < 3; ri++) {
+                var rr = 2.6 + ri * 2.75;
+                ctx.beginPath(); ctx.arc(9, 9.6, rr, PI * 0.72, PI * 2.28, false); ctx.stroke();
+            }
+            circ(9, 9.6, 1.15); ctx.fill();
+        } else if (k === "iphone") {         // MacShell Plus: Tether
+            rrect(4.9, 1.6, 8.2, 14.8, 2.3); ctx.stroke();
+            rrect(7.5, 3.3, 3, 1.2, 0.6); ctx.fill();
+        } else if (k === "airpods") {        // MacShell Plus: Tether
+            for (var sd = -1; sd <= 1; sd += 2) {
+                var bx = 9 + sd * 4.0;
+                ctx.save(); ctx.translate(bx, 6.4); ctx.scale(1.0, 0.9); ctx.beginPath(); ctx.arc(0, 0, 3.0, 0, PI * 2); ctx.restore(); ctx.fill();
+                rrect(sd < 0 ? bx + 0.3 : bx - 2.2, 7.2, 1.9, 8.6, 0.95); ctx.fill();
+            }
         } else if (k === "headphones") {
             ctx.beginPath(); ctx.arc(9, 9.8, 5.9, PI, 0, false); ctx.stroke();
             rrect(2.5, 9.4, 3.3, 5.8, 1.5); ctx.fill();

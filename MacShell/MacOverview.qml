@@ -45,13 +45,19 @@ Scope {
     readonly property color fg: dark ? "#FFFFFF" : "#1D1D1F"
     readonly property color fg2: dark ? Qt.rgba(1, 1, 1, 0.62) : Qt.rgba(0, 0, 0, 0.55)
 
+    // the overview only shows on the display that has focus when it opens (empty = all, e.g. no Hyprland data yet)
+    property string openMon: ""
     function open() {
         if (opened) return;
+        openMon = Hyprland.focusedMonitor ? Hyprland.focusedMonitor.name : "";
         refresh();
         if (hub && hub.refreshWallpaper) hub.refreshWallpaper();
         opened = true;
     }
     function close() { opened = false; }
+    // keep Spotlight's window mapped (hidden, no input) while the overview is open, so typing shows it at once instead of
+    // waiting for a new surface to be created
+    onOpenedChanged: if (bar && bar.spotWarm !== undefined) bar.spotWarm = opened
     function toggle() { if (opened) close(); else open(); }
 
     function dispatch(s) { Hyprland.dispatch(s); }
@@ -90,8 +96,8 @@ Scope {
         if (!bar || !bar.spotSearch) { close(); return; }
         if (handing) { bar.spotType(text); handT.restart(); return; }
         handing = true;
+        bar.spotSearch(text);          // first: Spotlight's window is already mapped (spotWarm), so it shows on the next frame
         opened = false;
-        bar.spotSearch(text);
         handT.restart();
     }
     Timer { id: handT; interval: 350; onTriggered: root.handing = false }
@@ -171,14 +177,15 @@ Scope {
             property int sel: activeWs                 // keyboard selection
             property real vis: 0                       // 0 → 1 open animation
             readonly property bool openish: root.opened || vis > 0.001 || root.handing
+            readonly property bool shownHere: root.openMon === "" || root.openMon === modelData.name || Quickshell.screens.length === 1
 
-            visible: openish
+            visible: openish && shownHere
             color: "transparent"
             anchors { left: true; right: true; top: true; bottom: true }
             exclusionMode: ExclusionMode.Ignore
             WlrLayershell.namespace: "macoverview"
             WlrLayershell.layer: WlrLayer.Overlay
-            WlrLayershell.keyboardFocus: ((root.opened || root.handing) && focusedHere) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+            WlrLayershell.keyboardFocus: ((root.opened || root.handing) && shownHere && focusedHere) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
             Connections {
                 target: root
@@ -188,7 +195,7 @@ Scope {
                 }
             }
             NumberAnimation { id: openAnim; target: win; property: "vis"; to: 1; duration: root.reduceMotion ? 0 : 260; easing.type: Easing.OutBack; easing.overshoot: 0.9 }
-            NumberAnimation { id: closeAnim; target: win; property: "vis"; to: 0; duration: root.reduceMotion ? 0 : 150; easing.type: Easing.InCubic }
+            NumberAnimation { id: closeAnim; target: win; property: "vis"; to: 0; duration: root.reduceMotion ? 0 : (root.handing ? 90 : 150); easing.type: root.handing ? Easing.OutCubic : Easing.InCubic }
 
             // ── geometry of one workspace cell (this screen, logical px, minus bars / reserved space) ──
             readonly property var res: mdata && mdata.reserved ? mdata.reserved : [0, 0, 0, 0]
@@ -554,7 +561,7 @@ Scope {
                                 anchors.centerIn: parent
                                 source: root.iconFor(wv.d.cls)
                                 sourceSize.width: 64; sourceSize.height: 64
-                                smooth: true; mipmap: true; asynchronous: true
+                                smooth: true; mipmap: true; asynchronous: !String(source).startsWith("image://icon/")
                                 layer.enabled: true
                                 layer.effect: MultiEffect { shadowEnabled: true; shadowBlur: 0.6; shadowOpacity: 0.5; shadowVerticalOffset: 2 }
                             }

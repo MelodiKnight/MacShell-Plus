@@ -43,6 +43,9 @@ ShellRoot {
         property var desktop: desktopIcons
         property var clock: clockApp
         property var about: aboutApp
+        property var screens: macScreens
+        property var tether: macTether
+        property var bananadrop: macBananaDrop
         function openSettings(pane) { macDock.openPrefs(pane); }
 
         // set by MacBar / MacDock (Binding elements) when their glass needs live data
@@ -375,6 +378,12 @@ ShellRoot {
     MacOverview { id: macOverview; hub: sharedHub; bar: macBar }
     // low battery popup: qs -c MacShell ipc call battery test 10   [local addition]
     MacBattery { id: macBattery; hub: sharedHub; bar: macBar }
+    // duplicate / extend picker for a second screen (Ctrl+Super+P): qs -c MacShell ipc call screens toggle   [local addition]
+    MacScreens { id: macScreens; hub: sharedHub; bar: macBar }
+    // iPhone & AirPods through Tether (Settings › iPhone & AirPods): qs -c MacShell ipc call tether status   [local addition]
+    MacTether { id: macTether; hub: sharedHub; bar: macBar }
+    // BananaDrop: AirDrop-style sharing with LocalSend devices (Settings › BananaDrop): qs -c MacShell ipc call bananadrop status   [local addition]
+    MacBananaDrop { id: macBananaDrop; hub: sharedHub; bar: macBar }
 
     Component.onCompleted: {
         sharedHub.bar = macBar;

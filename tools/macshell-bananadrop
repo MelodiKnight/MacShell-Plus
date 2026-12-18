@@ -1,0 +1,702 @@
+#!/usr/bin/env python3
+# macshell-bananadrop — BananaDrop: AirDrop-style file sharing for MacShell Plus, compatible with LocalSend
+# (protocol v2.1, https://github.com/localsend/protocol). Any device running the free LocalSend app (iPhone, Android,
+# Mac, Windows, Linux) on the same network can send to this PC and receive from it.
+#
+#   macshell-bananadrop daemon [--name NAME] [--dir DIR] [--mode off|contacts|everyone]
+#       Runs the service. Prints one JSON line with the whole state every time it changes; reads JSON commands on stdin:
+#         {"cmd":"mode","mode":"everyone"}   {"cmd":"name","name":"..."}   {"cmd":"dir","dir":"..."}   {"cmd":"scan"}
+#         {"cmd":"send","to":"<fingerprint>","files":["/path", ...]}
+#         {"cmd":"accept","id":"<session>"}  {"cmd":"decline","id":"<session>"}  {"cmd":"cancel","id":"<session>"}
+#         {"cmd":"forget","id":"<transfer>"}  (drops a finished transfer from the list)
+#   macshell-bananadrop check     one JSON line: is the port free, is the LocalSend app running, is ufw active
+#
+# Received files are only written after they were accepted. "contacts" = devices whose transfer you accepted before
+# (kept in ~/.local/share/macshell/bananadrop/contacts.json). Nothing is ever accepted without asking.
+import hashlib
+import http.client
+import json
+import mimetypes
+import os
+import platform
+import secrets
+import socket
+import ssl
+import struct
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORT = 53317
+MCAST = "224.0.0.167"
+API = "/api/localsend/v2"
+VERSION = "2.1"
+DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "macshell", "bananadrop")
+CERT = os.path.join(DATA, "cert.pem")
+KEY = os.path.join(DATA, "key.pem")
+CONTACTS = os.path.join(DATA, "contacts.json")
+ASK_TIMEOUT = 120            # seconds an incoming request waits for Accept / Decline
+SEND_ASK_TIMEOUT = 300       # seconds we wait for the other device to accept
+CHUNK = 256 * 1024
+
+lock = threading.RLock()
+out_lock = threading.Lock()
+
+
+def log(*a):
+    print("bananadrop:", *a, file=sys.stderr, flush=True)
+
+
+# ─────────────────────────── identity ───────────────────────────
+def ensure_cert():
+    os.makedirs(DATA, exist_ok=True)
+    if not (os.path.exists(CERT) and os.path.exists(KEY)):
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "3650",
+                        "-subj", "/CN=BananaDrop", "-keyout", KEY, "-out", CERT],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os.chmod(KEY, 0o600)
+    pem = open(CERT).read()
+    der = ssl.PEM_cert_to_DER_cert(pem)
+    return hashlib.sha256(der).hexdigest()
+
+
+def load_contacts():
+    try:
+        with open(CONTACTS) as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def save_contacts(c):
+    try:
+        os.makedirs(DATA, exist_ok=True)
+        tmp = CONTACTS + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(c, f, indent=1)
+        os.replace(tmp, CONTACTS)
+    except Exception as e:
+        log("contacts:", e)
+
+
+# ─────────────────────────── state ───────────────────────────
+class State:
+    def __init__(self, name, folder, mode):
+        self.name = name
+        self.dir = folder
+        self.mode = mode
+        self.fp = ""
+        self.ok = False
+        self.error = ""
+        self.devices = {}        # fingerprint -> {alias, model, type, ip, port, protocol, seen}
+        self.contacts = load_contacts()
+        self.incoming = {}       # session id -> session dict (receiving)
+        self.transfers = []      # list of dicts shown in the UI (both directions)
+        self.scanning_until = 0
+        self.dirty = threading.Event()
+
+    def info(self):
+        return {"alias": self.name, "version": VERSION, "deviceModel": "MacShell", "deviceType": "desktop",
+                "fingerprint": self.fp, "port": PORT, "protocol": "https", "download": False}
+
+    def snapshot(self):
+        now = time.time()
+        devs = sorted(({"fp": k, **{x: v[x] for x in ("alias", "model", "type", "ip")},
+                        "contact": k in self.contacts} for k, v in self.devices.items()),
+                      key=lambda d: (not d["contact"], d["alias"].lower()))
+        req = None
+        for s in self.incoming.values():
+            if s["state"] == "asking":
+                req = {"id": s["id"], "from": s["from"], "files": [{"name": f["fileName"], "size": f.get("size", 0),
+                                                                     "type": f.get("fileType", "")} for f in s["files"].values()],
+                       "total": sum(f.get("size", 0) for f in s["files"].values()), "contact": s["fromFp"] in self.contacts}
+                break
+        return {"ok": self.ok, "error": self.error, "name": self.name, "dir": self.dir, "mode": self.mode,
+                "fingerprint": self.fp, "scanning": now < self.scanning_until, "devices": devs, "request": req,
+                "transfers": [{k: v for k, v in t.items() if not k.startswith("_")} for t in self.transfers]}
+
+    def changed(self):
+        self.dirty.set()
+
+
+S = None
+
+
+def emitter():
+    last = None
+    while True:
+        S.dirty.wait()
+        time.sleep(0.15)                 # coalesce bursts (progress) into ~6 lines a second
+        S.dirty.clear()
+        with lock:
+            line = json.dumps(S.snapshot(), ensure_ascii=False)
+        if line != last:
+            last = line
+            with out_lock:
+                sys.stdout.write(line + "\n")
+                sys.stdout.flush()
+
+
+def add_transfer(**kw):
+    t = {"id": uuid.uuid4().hex[:12], "state": "waiting", "done": 0, "total": 0, "error": "", "paths": [], "t": time.time()}
+    t.update(kw)
+    with lock:
+        S.transfers.insert(0, t)
+        del S.transfers[8:]
+    S.changed()
+    return t
+
+
+# ─────────────────────────── discovery ───────────────────────────
+def remember(info, ip):
+    fp = info.get("fingerprint") or ""
+    if not fp or fp == S.fp:
+        return
+    with lock:
+        S.devices[fp] = {"alias": str(info.get("alias") or "Device")[:60], "model": str(info.get("deviceModel") or ""),
+                         "type": str(info.get("deviceType") or "mobile"), "ip": ip,
+                         "port": int(info.get("port") or PORT), "protocol": info.get("protocol") or "https", "seen": time.time()}
+        if fp in S.contacts and S.contacts[fp].get("alias") != S.devices[fp]["alias"]:
+            S.contacts[fp]["alias"] = S.devices[fp]["alias"]
+    S.changed()
+
+
+def udp_socket():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    if hasattr(socket, "SO_REUSEPORT"):
+        try:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        except OSError:
+            pass
+    s.bind(("", PORT))
+    s.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, struct.pack("4sl", socket.inet_aton(MCAST), socket.INADDR_ANY))
+    s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
+    return s
+
+
+UDP = None
+
+
+def announce(is_announce=True):
+    if S.mode == "off" or UDP is None:
+        return
+    msg = dict(S.info(), announce=is_announce)
+    msg["announcement"] = is_announce          # v1 name, still read by older apps
+    try:
+        UDP.sendto(json.dumps(msg).encode(), (MCAST, PORT))
+    except OSError as e:
+        log("announce:", e)
+
+
+def udp_loop():
+    while True:
+        try:
+            data, addr = UDP.recvfrom(65535)
+            info = json.loads(data.decode("utf-8", "replace"))
+        except Exception:
+            continue
+        if info.get("fingerprint") == S.fp:
+            continue
+        remember(info, addr[0])
+        if (info.get("announce") or info.get("announcement")) and S.mode != "off":
+            threading.Thread(target=answer, args=(info, addr[0]), daemon=True).start()
+
+
+def answer(info, ip):
+    # the protocol's preferred answer: register ourselves over HTTP(S); multicast reply as the fallback
+    try:
+        request(ip, int(info.get("port") or PORT), info.get("protocol") or "https", "POST", API + "/register",
+                json.dumps(S.info()).encode(), timeout=4)
+    except Exception:
+        announce(False)
+
+
+def scan():
+    with lock:
+        S.scanning_until = time.time() + 4
+        cutoff = time.time() - 3
+    S.changed()
+    announce(True)
+    time.sleep(1.2)
+    announce(True)
+    time.sleep(3)
+    with lock:
+        # devices that did not answer this scan are gone (phones stop answering when LocalSend is closed)
+        for fp in [k for k, v in S.devices.items() if v["seen"] < cutoff]:
+            del S.devices[fp]
+    S.changed()
+
+
+def periodic():
+    while True:
+        time.sleep(45)
+        scan()
+
+
+# ─────────────────────────── HTTP client ───────────────────────────
+def ctx_client():
+    c = ssl.create_default_context()
+    c.check_hostname = False
+    c.verify_mode = ssl.CERT_NONE        # LocalSend devices use self-signed certificates
+    return c
+
+
+def connect(ip, port, proto, timeout):
+    if proto == "http":
+        return http.client.HTTPConnection(ip, port, timeout=timeout)
+    return http.client.HTTPSConnection(ip, port, timeout=timeout, context=ctx_client())
+
+
+def request(ip, port, proto, method, path, body=None, timeout=10):
+    c = connect(ip, port, proto, timeout)
+    try:
+        c.request(method, path, body=body, headers={"Content-Type": "application/json"} if body is not None else {})
+        r = c.getresponse()
+        return r.status, r.read()
+    finally:
+        c.close()
+
+
+# ─────────────────────────── sending ───────────────────────────
+def expand(paths):
+    files = []
+    for p in paths:
+        p = os.path.abspath(os.path.expanduser(p))
+        if os.path.isdir(p):
+            base = os.path.dirname(p.rstrip("/"))
+            for root, _, names in os.walk(p):
+                for n in sorted(names):
+                    full = os.path.join(root, n)
+                    if os.path.isfile(full):
+                        files.append((full, os.path.relpath(full, base)))
+        elif os.path.isfile(p):
+            files.append((p, os.path.basename(p)))
+    return files
+
+
+def send(to, paths):
+    with lock:
+        dev = dict(S.devices.get(to) or {})
+    files = expand(paths)
+    label = os.path.basename(files[0][1]) if len(files) == 1 else f"{len(files)} items"
+    t = add_transfer(dir="out", peer=dev.get("alias", "Device"), label=label, count=len(files),
+                     total=sum(os.path.getsize(f[0]) for f in files))
+    if not dev or not files:
+        return finish(t, "failed", "Device not found" if not dev else "Nothing to send")
+    meta = {}
+    for full, rel in files:
+        fid = uuid.uuid4().hex
+        st = os.stat(full)
+        meta[fid] = {"id": fid, "fileName": rel, "size": st.st_size,
+                     "fileType": mimetypes.guess_type(full)[0] or "application/octet-stream",
+                     "metadata": {"modified": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(st.st_mtime))},
+                     "_path": full}
+    body = json.dumps({"info": S.info(), "files": {k: {x: y for x, y in v.items() if x != "_path"} for k, v in meta.items()}})
+    t["state"] = "asking"
+    S.changed()
+    try:
+        code, data = request(dev["ip"], dev["port"], dev["protocol"], "POST", API + "/prepare-upload", body.encode(),
+                             timeout=SEND_ASK_TIMEOUT)
+    except Exception as e:
+        return finish(t, "failed", "Could not reach the device")
+    if t["state"] == "cancelled":
+        return
+    if code == 204:
+        return finish(t, "done")
+    if code == 403:
+        return finish(t, "declined", "Declined")
+    if code == 409:
+        return finish(t, "failed", "The device is busy with another transfer")
+    if code != 200:
+        return finish(t, "failed", f"Refused ({code})")
+    try:
+        resp = json.loads(data)
+        sid, tokens = resp["sessionId"], resp["files"]
+    except Exception:
+        return finish(t, "failed", "Unexpected answer")
+    t["_sid"], t["_dev"] = sid, dev
+    t["state"] = "sending"
+    S.changed()
+    for fid, token in tokens.items():
+        if t["state"] == "cancelled":
+            return
+        m = meta.get(fid)
+        if not m:
+            continue
+        q = urllib.parse.urlencode({"sessionId": sid, "fileId": fid, "token": token})
+        try:
+            c = connect(dev["ip"], dev["port"], dev["protocol"], 60)
+            c.putrequest("POST", API + "/upload?" + q)
+            c.putheader("Content-Length", str(m["size"]))
+            c.putheader("Content-Type", "application/octet-stream")
+            c.endheaders()
+            with open(m["_path"], "rb") as f:
+                while True:
+                    if t["state"] == "cancelled":
+                        c.close()
+                        return
+                    b = f.read(CHUNK)
+                    if not b:
+                        break
+                    c.send(b)
+                    t["done"] += len(b)
+                    S.changed()
+            r = c.getresponse()
+            r.read()
+            c.close()
+            if r.status != 200:
+                return finish(t, "failed", f"Upload refused ({r.status})")
+        except Exception as e:
+            return finish(t, "failed", "The connection was lost")
+    finish(t, "done")
+
+
+def finish(t, state, error=""):
+    t["state"] = state
+    t["error"] = error
+    if state == "done":
+        t["done"] = t["total"]
+    S.changed()
+
+
+def cancel(tid):
+    with lock:
+        t = next((x for x in S.transfers if x["id"] == tid), None)
+    if not t:
+        with lock:
+            s = S.incoming.get(tid)
+        if s:
+            s["cancelled"] = True
+            s["decision"] = False
+            s["event"].set()
+        return
+    if t["state"] in ("done", "failed", "declined", "cancelled"):
+        return
+    prev = t["state"]
+    t["state"] = "cancelled"
+    S.changed()
+    if t["dir"] == "out" and t.get("_sid") and t.get("_dev"):
+        d = t["_dev"]
+        try:
+            request(d["ip"], d["port"], d["protocol"], "POST", API + "/cancel?sessionId=" + t["_sid"], timeout=4)
+        except Exception:
+            pass
+    if t["dir"] == "in":
+        with lock:
+            s = S.incoming.get(t.get("_sid", ""))
+        if s:
+            s["cancelled"] = True
+
+
+# ─────────────────────────── receiving ───────────────────────────
+def safe_rel(name):
+    parts = [p for p in name.replace("\\", "/").split("/") if p not in ("", ".", "..")]
+    return os.path.join(*parts) if parts else "file"
+
+
+def unique(path):
+    if not os.path.exists(path):
+        return path
+    base, ext = os.path.splitext(path)
+    i = 2
+    while os.path.exists(f"{base} {i}{ext}"):
+        i += 1
+    return f"{base} {i}{ext}"
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "BananaDrop"
+
+    def log_message(self, *a):
+        pass
+
+    def reply(self, code, obj=None):
+        data = b"" if obj is None else json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if data:
+            self.wfile.write(data)
+
+    def body(self, limit=4 * 1024 * 1024):
+        n = int(self.headers.get("Content-Length") or 0)
+        return self.rfile.read(min(n, limit)) if n else b""
+
+    def route(self):
+        u = urllib.parse.urlparse(self.path)
+        p = u.path.replace("/api/localsend/v1/", API + "/")
+        return p, dict(urllib.parse.parse_qsl(u.query))
+
+    def do_GET(self):
+        p, q = self.route()
+        if p == API + "/info":
+            return self.reply(200, S.info())
+        self.reply(404)
+
+    def do_POST(self):
+        p, q = self.route()
+        if p == API + "/register":
+            try:
+                remember(json.loads(self.body()), self.client_address[0])
+            except Exception:
+                pass
+            return self.reply(200, S.info())
+        if p == API + "/prepare-upload":
+            return self.prepare(q)
+        if p == API + "/upload":
+            return self.upload(q)
+        if p == API + "/cancel":
+            with lock:
+                s = S.incoming.get(q.get("sessionId", ""))
+            if s:
+                s["cancelled"] = True
+                s["decision"] = False
+                s["event"].set()
+                if s.get("t") and s["t"]["state"] not in ("done", "failed"):
+                    finish(s["t"], "cancelled", "Cancelled by the sender")
+            return self.reply(200)
+        self.reply(404)
+
+    def prepare(self, q):
+        try:
+            req = json.loads(self.body())
+            info, files = req["info"], req["files"]
+        except Exception:
+            return self.reply(400, {"message": "bad request"})
+        fp = info.get("fingerprint", "")
+        if S.mode == "off" or (S.mode == "contacts" and fp not in S.contacts):
+            return self.reply(403, {"message": "BananaDrop is not receiving"})
+        with lock:
+            if any(s["state"] in ("asking", "receiving") for s in S.incoming.values()):
+                return self.reply(409, {"message": "busy"})
+            sid = uuid.uuid4().hex
+            s = {"id": sid, "state": "asking", "from": {"alias": str(info.get("alias") or "Device")[:60],
+                                                         "type": info.get("deviceType") or "mobile",
+                                                         "model": info.get("deviceModel") or ""},
+                 "fromFp": fp, "files": files, "event": threading.Event(), "decision": None, "cancelled": False,
+                 "tokens": {}, "received": set(), "paths": []}
+            S.incoming[sid] = s
+        remember(info, self.client_address[0])
+        S.changed()
+        s["event"].wait(ASK_TIMEOUT)
+        with lock:
+            accepted = s["decision"] is True and not s["cancelled"]
+            if not accepted:
+                S.incoming.pop(sid, None)
+        S.changed()
+        if not accepted:
+            return self.reply(403, {"message": "declined"})
+        names = [f.get("fileName", "file") for f in files.values()]
+        s["t"] = add_transfer(dir="in", peer=s["from"]["alias"], _sid=sid, state="receiving", count=len(files),
+                              label=os.path.basename(names[0]) if len(names) == 1 else f"{len(names)} items",
+                              total=sum(f.get("size", 0) for f in files.values()))
+        s["state"] = "receiving"
+        s["tokens"] = {fid: secrets.token_hex(16) for fid in files}
+        with lock:
+            S.contacts[fp] = {"alias": s["from"]["alias"], "type": s["from"]["type"], "added": int(time.time())}
+            save_contacts(S.contacts)
+        if not files:
+            finish(s["t"], "done")
+            return self.reply(204)
+        self.reply(200, {"sessionId": sid, "files": s["tokens"]})
+
+    def upload(self, q):
+        with lock:
+            s = S.incoming.get(q.get("sessionId", ""))
+        fid = q.get("fileId", "")
+        if not s or s["state"] != "receiving" or s["tokens"].get(fid) != q.get("token") or fid in s["received"]:
+            return self.reply(403, {"message": "invalid token"})
+        meta = s["files"].get(fid, {})
+        dest = unique(os.path.join(os.path.expanduser(S.dir), safe_rel(meta.get("fileName", "file"))))
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        part = dest + ".bananadrop-part"
+        t = s["t"]
+        try:
+            with open(part, "wb") as f:
+                if (self.headers.get("Transfer-Encoding") or "").lower() == "chunked":
+                    while True:
+                        n = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
+                        if n == 0:
+                            self.rfile.readline()
+                            break
+                        left = n
+                        while left:
+                            b = self.rfile.read(min(CHUNK, left))
+                            if not b:
+                                raise IOError("closed")
+                            f.write(b); left -= len(b); t["done"] += len(b); S.changed()
+                        self.rfile.readline()
+                else:
+                    left = int(self.headers.get("Content-Length") or 0)
+                    while left:
+                        if s["cancelled"]:
+                            raise IOError("cancelled")
+                        b = self.rfile.read(min(CHUNK, left))
+                        if not b:
+                            raise IOError("closed")
+                        f.write(b); left -= len(b); t["done"] += len(b); S.changed()
+            os.replace(part, dest)
+        except Exception as e:
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+            if t["state"] == "receiving":
+                finish(t, "cancelled" if s["cancelled"] else "failed", "" if s["cancelled"] else "The connection was lost")
+            return self.reply(500, {"message": str(e)})
+        s["received"].add(fid)
+        s["paths"].append(dest)
+        t["paths"] = s["paths"][:20]
+        if len(s["received"]) >= len(s["files"]):
+            s["state"] = "done"
+            finish(t, "done")
+        S.changed()
+        self.reply(200)
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def get_request(self):
+        # the TLS handshake happens on the first read, in the connection's own thread (a slow client can't block the others)
+        sock, addr = self.socket.accept()
+        return self.tls.wrap_socket(sock, server_side=True, do_handshake_on_connect=False), addr
+
+    def handle_error(self, request, client_address):
+        pass
+
+
+# ─────────────────────────── commands ───────────────────────────
+def decide(sid, yes):
+    with lock:
+        s = S.incoming.get(sid)
+    if s and s["state"] == "asking":
+        s["decision"] = bool(yes)
+        s["event"].set()
+
+
+def commands():
+    for line in sys.stdin:
+        try:
+            c = json.loads(line)
+        except Exception:
+            continue
+        k = c.get("cmd")
+        if k == "mode" and c.get("mode") in ("off", "contacts", "everyone"):
+            S.mode = c["mode"]
+            S.changed()
+            if S.mode != "off":
+                threading.Thread(target=scan, daemon=True).start()
+        elif k == "name" and str(c.get("name", "")).strip():
+            S.name = str(c["name"]).strip()[:60]
+            S.changed()
+            announce(True)
+        elif k == "dir" and c.get("dir"):
+            S.dir = c["dir"]
+            S.changed()
+        elif k == "scan":
+            threading.Thread(target=scan, daemon=True).start()
+        elif k == "send" and c.get("to") and c.get("files"):
+            threading.Thread(target=send, args=(c["to"], list(c["files"])), daemon=True).start()
+        elif k in ("accept", "decline"):
+            decide(c.get("id", ""), k == "accept")
+        elif k == "cancel":
+            cancel(c.get("id", ""))
+        elif k == "forget":
+            with lock:
+                S.transfers = [t for t in S.transfers if t["id"] != c.get("id") or t["state"] in ("waiting", "asking", "sending", "receiving")]
+            S.changed()
+        elif k == "forget-contact":
+            with lock:
+                S.contacts.pop(c.get("fp", ""), None)
+                save_contacts(S.contacts)
+            S.changed()
+    os._exit(0)          # MacShell went away: stop
+
+
+def localsend_running():
+    try:
+        return subprocess.run(["pgrep", "-x", "localsend|localsend_app"], stdout=subprocess.DEVNULL).returncode == 0
+    except Exception:
+        return False
+
+
+def port_free():
+    for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+        s = socket.socket(socket.AF_INET, kind)
+        try:
+            s.bind(("", PORT))
+        except OSError:
+            return False
+        finally:
+            s.close()
+    return True
+
+
+def daemon(args):
+    global S, UDP
+    name = args.get("--name") or (platform.node().split(".")[0] or "Linux PC")
+    S = State(name, args.get("--dir") or os.path.expanduser("~/Downloads"), args.get("--mode") or "everyone")
+    threading.Thread(target=emitter, daemon=True).start()
+    threading.Thread(target=commands, daemon=True).start()
+    try:
+        S.fp = ensure_cert()
+    except Exception as e:
+        S.error = "Could not create the security certificate (is openssl installed?)"
+        S.changed()
+        threading.Event().wait()
+    while True:
+        try:
+            srv = Server(("", PORT), Handler)
+            break
+        except OSError:
+            S.ok = False
+            S.error = "The LocalSend app is open: quit it to use BananaDrop" if localsend_running() else "Port 53317 is in use by another app"
+            S.changed()
+            time.sleep(5)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(CERT, KEY)
+    srv.tls = tls
+    try:
+        UDP = udp_socket()
+    except OSError as e:
+        log("udp:", e)
+    S.ok, S.error = True, ""
+    S.changed()
+    if UDP:
+        threading.Thread(target=udp_loop, daemon=True).start()
+        threading.Thread(target=periodic, daemon=True).start()
+        threading.Thread(target=scan, daemon=True).start()
+    srv.serve_forever()
+
+
+def check():
+    ufw = subprocess.run(["systemctl", "is-active", "--quiet", "ufw"]).returncode == 0
+    print(json.dumps({"portFree": port_free(), "localsend": localsend_running(), "ufw": ufw,
+                      "openssl": subprocess.run(["sh", "-c", "command -v openssl"], stdout=subprocess.DEVNULL).returncode == 0}))
+
+
+def main():
+    a = sys.argv[1:]
+    if not a or a[0] in ("-h", "--help"):
+        print(__doc__ or open(__file__).read().split("import")[0])
+        return
+    opts = {a[i]: a[i + 1] for i in range(1, len(a) - 1, 2) if a[i].startswith("--")}
+    if a[0] == "daemon":
+        daemon(opts)
+    elif a[0] == "check":
+        check()
+    else:
+        sys.exit("unknown command: " + a[0])
+
+
+if __name__ == "__main__":
+    main()

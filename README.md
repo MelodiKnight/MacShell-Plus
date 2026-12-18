@@ -69,11 +69,15 @@ Best icon pack for the shell: https://github.com/Scrimas/MacOS-Like
 
 | | Feature | Where |
 |---|---|---|
-| **Workspaces** | Overview of every workspace with its windows: drag windows between workspaces, click to jump, start typing to search | Tap `Super`, or `Super+Tab` |
+| **Workspaces** | Overview of every workspace with its windows, on the display you are using: drag windows between workspaces, click to jump, start typing to search | Tap `Super`, or `Super+Tab` |
 | **Desktop files** | Rename in place, copy / cut / paste, keyboard shortcuts (`F2`, `Delete`, `Enter`, `Space`, `Ctrl+A`), drag and drop to and from other apps, paste a copied picture as a file | The desktop |
 | **Icons & pointer** | Switch icon and pointer themes without restarting, for MacShell, GTK and KDE apps together. Build your own mix from Papirus and WhiteSur | Settings → Icons & Cursor |
 | **Online wallpapers** | Search Wallhaven, Unsplash, Pexels and two open collections, with filters; download or apply in one click. Move local wallpapers to the Trash | Wallpaper picker → Online |
 | **Battery** | Low battery warnings at 20, 10 and 5 %, and a Battery Saver switch | Popup, Control Center, Settings → Battery |
+| **Second screen** | Duplicate your screen or extend the desktop onto the second one | `Ctrl+Super+P`, Control Center |
+| **iPhone & AirPods** | Battery of your iPhone, each AirPod and the case; AirPods listening mode; where the iPhone's audio plays. Needs [Tether](https://github.com/zackb/tether): Settings checks your setup and can install and set it up for you. Off until you turn it on; hides the Tether app's own tray icon | Settings → iPhone & AirPods, menu bar, Control Center, desktop widget |
+| **BananaDrop** | AirDrop-style sharing with nearby devices: send and receive files with any phone or computer running the free [LocalSend](https://localsend.org) app (iPhone, Android, Mac, Windows, Linux). Always asks before receiving; receive from no one, contacts or everyone. Off until you turn it on | Settings → BananaDrop, menu bar |
+| **Control Center box** | Optional blurred glass box around the whole Control Center, from invisible to frosted, with a live preview while you drag | Settings → Control Center |
 | **System updates** | Pending update count in the menu bar; click to install (Arch) | Menu bar |
 | **Weather** | Optional precise location from nearby Wi-Fi networks, see [Privacy](#privacy) | Settings → Widgets |
 | **Notifications** | Clicking one opens the app that sent it; clear a single one from its popup or the lock screen | Notifications, MacLock |
@@ -109,6 +113,7 @@ Best icon pack for the shell: https://github.com/Scrimas/MacOS-Like
 | `Ctrl+Super+T` | Wallpaper picker |
 | `Super+Shift+S` / `Super+Shift+W` / `Shift+Print` | Screenshot: region / window / screen |
 | `Alt+Shift+Tab` | Previous app in the switcher |
+| `Ctrl+Super+P` | Second screen: duplicate / extend |
 | `Ctrl+Super+Shift+D` | Light / dark |
 | `Ctrl+Super+R` | Restart the shell |
 
@@ -205,6 +210,10 @@ The two are installed as **separate** Quickshell configs (neither lives inside t
 | `MacDock.qml` | Dock, window previews, and the Settings window. |
 | `MacOverview.qml` | **Plus:** the workspace overview. |
 | `MacBattery.qml` | **Plus:** the low battery popup. |
+| `MacScreens.qml` | **Plus:** the second screen picker (duplicate / extend). |
+| `MacTether.qml` | **Plus:** iPhone & AirPods state from Tether, used by the menu bar, Control Center, the widget and Settings. |
+| `MacBananaDrop.qml`, `BDPill.qml` | **Plus:** BananaDrop state and actions (hub.bananadrop), and a button of its menu bar popover. |
+| `DevicesWidget.qml`, `TBattery.qml` | **Plus:** the iPhone & AirPods desktop widget, and the battery level in its popover. |
 | `Icons.qml` | **Plus:** icon lookup that can switch themes without a restart. |
 | `wifi-locate.py` | **Plus:** weather location from nearby Wi-Fi networks. |
 | `Desktop.qml`, `DesktopIcon.qml` | Desktop icons. Plus adds renaming, copy / paste and drag and drop. |
@@ -239,6 +248,8 @@ The two are installed as **separate** Quickshell configs (neither lives inside t
 | `macshell-wallsearch` | Searches and downloads online wallpapers. |
 | `macshell-desk-paste` | Copies and moves files for the desktop. |
 | `macshell-sysupdate` | Counts and installs system updates. |
+| `macshell-tether` | Reads the iPhone & AirPods state from the Tether daemon; checks and runs the Tether setup. |
+| `macshell-bananadrop` | BananaDrop: finds LocalSend devices, sends and receives files (LocalSend protocol v2.1, port 53317). |
 | `macshell-restart`, `macshell-darkmode-toggle` | Restart the shell; switch light / dark. |
 
 and more.
@@ -274,6 +285,8 @@ and more.
 | Screenshots (Print key) | `grim`, `wl-clipboard` (clipboard copy), `libnotify` (`notify-send`) |
 | Clipboard history + Emoji (Spotlight) | `wl-clipboard`, `cliphist` (the shell starts the `wl-paste --watch cliphist store` watchers itself) |
 | Screen recording | `wf-recorder` |
+| BananaDrop | `python`, `openssl`, `zenity` or `kdialog` (file picker); with a firewall, allow port 53317 (`sudo ufw allow 53317`) |
+| iPhone & AirPods | [`tether`](https://github.com/zackb/tether) (AUR `tether-bin`), `python` |
 | Color picker | `hyprpicker` |
 | Night Shift | `hyprsunset` |
 | Brightness | `brightnessctl` |
@@ -473,6 +486,9 @@ Also make sure **blur is enabled** in your Hyprland `decoration` settings, or th
 | `overview` | `toggle`, `open`, `close`, `go N` (workspace N) |
 | `battery` | `status`, `saver true\|false`, `test PERCENT` (show the popup), `close` |
 | `sysupdates` | `refresh`, `run` |
+| `tether` | `status`, `check`, `setup` (opens the setup in a terminal), `mode off\|anc\|transparency\|adaptive`, `audio here\|phone\|auto`, `enable true\|false` |
+| `screens` | `toggle`, `close`, `duplicate`, `extend`, `status` |
+| `bananadrop` | `status`, `scan`, `mode off\|contacts\|everyone`, `send DEVICE PATH`, `accept`, `decline`, `enable true\|false` |
 | `settings` | `toggle`, `open` (works even if both the bar and the Dock are disabled) |
 | `widgets` | `toggle` (edit mode), `refresh` (re-fetch the weather), `edit true\|false` (move / remove desktop widgets) |
 | `glass` | `captures true\|false` (window previews on/off, same as Settings → Dock Behavior → *Live window capture*) |

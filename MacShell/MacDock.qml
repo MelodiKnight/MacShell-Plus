@@ -693,6 +693,8 @@ Scope {
             // 1 · Connectivity
             { id: "wifi",       sec: 1, name: "Wi-Fi",           wg: "wifi",       c1: "#3D9BFF", c2: "#0A6CFF", keys: "wireless network internet ssid join" },
             { id: "bluetooth",  sec: 1, name: "Bluetooth",       wg: "bluetooth",  c1: "#3D9BFF", c2: "#0A6CFF", keys: "devices pair headphones mouse keyboard" },
+            { id: "tether",     sec: 1, name: "iPhone & AirPods", wg: "airpods",  c1: "#3D9BFF", c2: "#0A6CFF", keys: "iphone airpods tether phone battery noise cancellation transparency adaptive listening mode apple" },
+            { id: "bananadrop", sec: 1, name: "BananaDrop",      wg: "bananadrop", c1: "#FFD60A", c2: "#F5A300", keys: "airdrop localsend share send receive files nearby iphone android transfer banana drop" },
             { id: "network",    sec: 1, name: "Network",         wg: "ethernet",   c1: "#3D9BFF", c2: "#0A6CFF", keys: "ethernet ip address vpn tailscale connection" },
             // 2 · System
             { id: "general",    sec: 2, name: "General",         glyph: "behavior", c1: "#8E8E93", c2: "#636366", keys: "language shell enable disable dock menu bar panel show hide off on" },
@@ -1445,7 +1447,7 @@ Scope {
                     y: 58
                     width: flick.width - 44
                     sourceComponent: ({
-                        wifi: paneWifi, bluetooth: paneBt, network: paneNetwork, battery: paneBattery,
+                        wifi: paneWifi, bluetooth: paneBt, tether: paneTether, bananadrop: paneBananaDrop, network: paneNetwork, battery: paneBattery,
                         general: paneGeneral, appearance: paneAppearance, controlcenter: paneCC, dock: paneDesktopDock,
                         displays: paneDisplays, menubar: paneMenuBar, wallpaper: paneWallpaper,
                         notifications: paneNotif, sound: paneSound, focus: paneFocus,
@@ -2692,6 +2694,129 @@ Scope {
             }
         }
 
+        // ── iPhone & AirPods (Tether) [MacShell Plus addition] ──
+        Component {
+            id: paneTether
+            Column {
+                id: tPane
+                spacing: 10
+                readonly property var tt: root.hub ? root.hub.tether : null
+                readonly property var ck: tt ? tt.check : null
+                readonly property var wdg: root.hub ? root.hub.widgets : null
+                readonly property int widgetCount: (wdg && wdg.rev >= 0) ? wdg.count("devices") : 0
+                Component.onCompleted: if (tt) tt.runCheck()
+                function has(step) { return !!(ck && ck.steps && ck.steps.indexOf(step) >= 0); }
+
+                SLabel { t: pal; text: I18n.tr("See the battery of your iPhone and AirPods in the menu bar, in Control Center and on the desktop, switch the AirPods' listening mode and choose where the iPhone's audio plays. MacShell gets all of it from Tether, a free app that links an iPhone to Linux over Bluetooth.") }
+                SCard {
+                    t: pal
+                    SRow {
+                        t: pal; title: I18n.tr("iPhone & AirPods")
+                        subtitle: root.bar && root.bar.tetherOn
+                                  ? (tPane.tt && tPane.tt.daemon ? I18n.tr("On") : I18n.tr("On · waiting for Tether"))
+                                  : I18n.tr("Off: nothing runs")
+                        SSwitch { t: pal; checked: root.bar ? root.bar.tetherOn : false; onToggled: v => { if (root.bar) root.bar.setTetherOn(v); } }
+                    }
+                }
+
+                // ── setup check ──
+                SLabel { t: pal; header: true; text: I18n.tr("Setup") }
+                SCard {
+                    t: pal
+                    SRow {
+                        t: pal; title: I18n.tr("Check setup")
+                        subtitle: !tPane.ck ? I18n.tr("See whether Tether is installed and ready")
+                                 : (tPane.tt && tPane.tt.checking ? I18n.tr("Checking…")
+                                 : (tPane.tt.toolMissing ? I18n.tr("The macshell-tether helper is missing: reinstall or update MacShell Plus")
+                                 : (tPane.ck.ready ? I18n.tr("Everything is ready") : I18n.tr("Some steps are left"))))
+                        SButton { t: pal; text: tPane.tt && tPane.tt.checking ? I18n.tr("Checking…") : I18n.tr("Check"); onClicked: if (tPane.tt) tPane.tt.runCheck() }
+                    }
+                    Repeater {
+                        model: tPane.ck && !tPane.tt.toolMissing ? [
+                            { ok: tPane.ck.installed === true, t: I18n.tr("Tether installed"), s: tPane.ck.installed ? (tPane.ck.version ? I18n.tr("Version ") + tPane.ck.version : "") : I18n.tr("Not installed") },
+                            { ok: tPane.ck.daemon === true, t: I18n.tr("Tether running"), s: tPane.ck.daemon ? "" : I18n.tr("The tetherd service is not running") },
+                            { ok: tPane.ck.daemon === true && !tPane.has("pair-phone"), t: I18n.tr("iPhone paired"), s: tPane.ck.phone && tPane.ck.phone.paired ? tPane.ck.phone.name + (tPane.ck.phone.connected ? I18n.tr(" · connected") : I18n.tr(" · not connected now")) : I18n.tr("Not paired with Tether yet") },
+                            { ok: tPane.ck.daemon === true && !tPane.has("airpods-enable"), t: I18n.tr("AirPods battery and listening mode"), s: tPane.ck.airpods && tPane.ck.airpods.enabled ? (tPane.ck.airpods.paired ? tPane.ck.airpods.name : I18n.tr("On · no AirPods paired yet")) : I18n.tr("Off in Tether") },
+                            { ok: tPane.ck.daemon === true && !tPane.has("bt-class"), opt: true, t: I18n.tr("iPhone notifications and messages (optional)"), s: tPane.has("bt-class") ? I18n.tr("Needs a one-time system setting (asks for your password)") : "" }
+                        ] : []
+                        delegate: SRow {
+                            required property var modelData
+                            t: pal
+                            title: modelData.t
+                            subtitle: modelData.s
+                            Text {
+                                text: modelData.ok ? "✓" : (modelData.opt ? "–" : "✕")
+                                color: modelData.ok ? "#30D158" : (modelData.opt ? pal.text2 : "#FF453A")
+                                font.family: root.fontForWeight(Font.DemiBold, pal.fam); font.pixelSize: 16; font.weight: Font.DemiBold
+                            }
+                        }
+                    }
+                    SRow {
+                        t: pal
+                        visible: !!tPane.ck && !tPane.tt.toolMissing && (!tPane.ck.ready || tPane.has("bt-class"))
+                        title: I18n.tr("Get everything ready")
+                        subtitle: tPane.tt && tPane.tt.settingUp ? I18n.tr("Setup is running in the terminal…")
+                                 : I18n.tr("Opens a terminal that installs Tether, starts it, pairs your iPhone and turns on AirPods support. It asks before every step.")
+                        SButton { t: pal; text: I18n.tr("Set Up…"); onClicked: { if (tPane.tt) tPane.tt.runSetup(); if (root.bar && !root.bar.tetherOn) root.bar.setTetherOn(true); } }
+                    }
+                }
+
+                // ── Tether itself ──
+                SLabel { t: pal; header: true; text: I18n.tr("Tether") }
+                SCard {
+                    t: pal
+                    SRow {
+                        id: tAppRow
+                        t: pal
+                        readonly property bool inst: !!(tPane.ck && tPane.ck.installed === true)
+                        title: inst ? I18n.tr("Open Tether") : I18n.tr("Get Tether")
+                        subtitle: inst ? I18n.tr("Pairing, messages, notifications, calls and the rest of Tether's own settings")
+                                       : I18n.tr("Tether's website: what it does and how to install it")
+                        SButton { t: pal; text: tAppRow.inst ? I18n.tr("Open Tether") : I18n.tr("Website"); onClicked: if (tPane.tt) tPane.tt.openTether(tAppRow.inst) }
+                    }
+                }
+
+                // ── where it shows ──
+                SLabel { t: pal; header: true; text: I18n.tr("Show"); visible: root.bar && root.bar.tetherOn }
+                SCard {
+                    t: pal
+                    visible: root.bar && root.bar.tetherOn
+                    SRow {
+                        t: pal; title: I18n.tr("Menu bar")
+                        subtitle: I18n.tr("The AirPods while they are connected, otherwise the iPhone")
+                        SSwitch { t: pal; checked: root.bar ? root.bar.barWidgetEnabled("tether") : false; onToggled: v => { if (root.bar) root.bar.setBarWidget("tether", v); } }
+                    }
+                    SRow {
+                        t: pal; title: I18n.tr("Battery percentage in the menu bar")
+                        SSwitch { t: pal; checked: root.bar ? root.bar.tetherBarPct : true; onToggled: v => { if (root.bar) root.bar.tetherBarPct = v; } }
+                    }
+                    SRow {
+                        t: pal; title: I18n.tr("Hide the Tether app's tray icon")
+                        subtitle: I18n.tr("MacShell shows the iPhone and AirPods itself; Tether keeps running in the background")
+                        SSwitch { t: pal; checked: root.bar ? root.bar.tetherHideTray : true; onToggled: v => { if (root.bar) root.bar.tetherHideTray = v; } }
+                    }
+                    SRow {
+                        t: pal; title: I18n.tr("Control Center")
+                        subtitle: I18n.tr("A tile with the batteries; its arrow opens the listening mode and iPhone audio")
+                        SSwitch {
+                            t: pal
+                            checked: root.bar ? root.bar.ccControls.indexOf("tether") >= 0 : false
+                            onToggled: v => { if (!root.bar) return; if (v) root.bar.ccAdd("tether"); else root.bar.ccRemove("tether"); }
+                        }
+                    }
+                    SRow {
+                        t: pal; title: I18n.tr("Desktop widget")
+                        subtitle: tPane.widgetCount > 0 ? tPane.widgetCount + I18n.tr(" on desktop") : I18n.tr("Battery rings, like the Batteries widget on a Mac")
+                        Row {
+                            spacing: 8
+                            SButton { t: pal; visible: tPane.widgetCount > 0; text: "−"; onClicked: { if (tPane.wdg) { for (var sz of ["small", "medium", "large"]) for (var st of ["liquid", "normal"]) if (tPane.wdg.count("devices", st, sz) > 0) { tPane.wdg.removeLast("devices", st, sz); return; } } } }
+                            SButton { t: pal; text: "+ " + I18n.tr("Add"); onClicked: { if (tPane.wdg) tPane.wdg.addWidget("devices", "liquid", "small"); } }
+                        }
+                    }
+                }
+            }
+        }
+
         // ── Network ──
         Component {
             id: paneNetwork
@@ -2792,6 +2917,28 @@ Scope {
             id: paneCC
             Column {
                 spacing: 10
+                SCard {
+                    t: pal
+                    SRow {
+                        t: pal
+                        title: I18n.tr("Background blur")
+                        subtitle: {
+                            var b = root.bar ? root.bar.ccBoxBlur : 0;
+                            if (root.bar && root.bar.ccStyle === "macos") return I18n.tr("Box around the whole Control Center (Tiles style only)");
+                            return b <= 0 ? I18n.tr("No box: the controls float on their own")
+                                 : (b < 4 ? I18n.tr("Box fading in (") + Math.round(b * 10) / 10 + " px)" : I18n.tr("Box around the Control Center, blurred (") + Math.round(b) + " px)");
+                        }
+                        SSlider {
+                            t: pal; from: 0; to: 40; stepSize: 0.5
+                            value: root.bar ? root.bar.ccBoxBlur : 0
+                            leftLabel: I18n.tr("Invisible"); rightLabel: I18n.tr("Frosted")
+                            resetValue: 0
+                            onMoved: v => { if (root.bar) root.bar.ccBoxBlur = Math.round(v * 2) / 2; }
+                            // live preview: the Control Center stays open while the knob is held, and a moment after
+                            onPressedChanged: if (root.bar) root.bar.ccPreviewHold(pressed)
+                        }
+                    }
+                }
                 SLabel { t: pal; text: I18n.tr("Choose which controls appear in Control Center. You can also drag them around and resize them with the corner knob in Control Center → Edit Controls.") }
                 SCard {
                     t: pal
@@ -2814,6 +2961,113 @@ Scope {
                         }
                     }
                 }
+            }
+        }
+
+        // ── BananaDrop (local addition) ──
+        Component {
+            id: paneBananaDrop
+            Column {
+                id: bdPane
+                spacing: 10
+                readonly property var bd: root.hub ? root.hub.bananadrop : null
+                readonly property var ck: bd ? bd.check : null
+                Component.onCompleted: if (bd) bd.runCheck()
+
+                SLabel { t: pal; text: I18n.tr("Send files to nearby devices and receive them, like AirDrop. BananaDrop works with LocalSend, a free app for iPhone, Android, Mac, Windows and Linux: open it on the other device, on the same Wi-Fi network, and this PC shows up there. You are always asked before anything is received.") }
+                SCard {
+                    t: pal
+                    SRow {
+                        t: pal; title: "BananaDrop"
+                        subtitle: !(root.bar && root.bar.bdOn) ? I18n.tr("Off: nothing runs")
+                                 : (bdPane.bd && bdPane.bd.ok ? I18n.tr("On · visible as ") + bdPane.bd.deviceName
+                                 : (bdPane.bd && bdPane.bd.error !== "" ? I18n.tr(bdPane.bd.error) : I18n.tr("Starting…")))
+                        SSwitch { t: pal; checked: root.bar ? root.bar.bdOn : false; onToggled: v => { if (root.bar) root.bar.setBdOn(v); } }
+                    }
+                    SRow {
+                        t: pal; title: I18n.tr("Show in menu bar")
+                        subtitle: I18n.tr("The BananaDrop icon, with its own menu: nearby devices, requests and transfers")
+                        SSwitch { t: pal; checked: root.bar ? root.bar.barWidgetEnabled("bananadrop") : false; onToggled: v => { if (root.bar) root.bar.setBarWidget("bananadrop", v); } }
+                    }
+                }
+
+                SLabel { t: pal; header: true; text: I18n.tr("Receiving") }
+                SCard {
+                    t: pal
+                    SRow {
+                        t: pal; title: I18n.tr("Receive from")
+                        subtitle: I18n.tr("Contacts are devices you accepted something from before")
+                        SSegmented {
+                            t: pal
+                            model: [I18n.tr("No One"), I18n.tr("Contacts"), I18n.tr("Everyone")]
+                            segWidth: 76
+                            current: Math.max(0, ["off", "contacts", "everyone"].indexOf(root.bar ? root.bar.bdMode : "everyone"))
+                            onPicked: i => { if (root.bar) root.bar.bdMode = ["off", "contacts", "everyone"][i]; }
+                        }
+                    }
+                    SRow {
+                        t: pal; title: I18n.tr("Device name")
+                        subtitle: I18n.tr("What other devices see")
+                        Rectangle {
+                            width: 200; height: 26; radius: 6
+                            color: pal.ctrl
+                            border.width: 1; border.color: pal.cardBorder
+                            TextInput {
+                                id: bdNameInput
+                                anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+                                verticalAlignment: TextInput.AlignVCenter
+                                clip: true; selectByMouse: true
+                                color: pal.text; selectionColor: pal.accent
+                                font.family: root.fontForWeight(Font.Normal, pal.fam); font.pixelSize: 12
+                                maximumLength: 60
+                                text: root.bar ? root.bar.bdName : ""
+                                onTextEdited: { if (root.bar) root.bar.bdName = text; }
+                            }
+                            Text {
+                                visible: bdNameInput.text === ""
+                                anchors.fill: parent; anchors.leftMargin: 8
+                                verticalAlignment: Text.AlignVCenter
+                                text: bdPane.bd ? bdPane.bd.defaultName : ""
+                                color: pal.text2
+                                font.family: root.fontForWeight(Font.Normal, pal.fam); font.pixelSize: 12
+                            }
+                        }
+                    }
+                    SRow {
+                        t: pal; title: I18n.tr("Save received files to")
+                        subtitle: bdPane.bd ? bdPane.bd.folder : "~/Downloads"
+                        Row {
+                            spacing: 6
+                            SButton { t: pal; text: I18n.tr("Choose…"); onClicked: bdDirPick.running = true }
+                            SButton { t: pal; text: I18n.tr("Open"); onClicked: if (bdPane.bd) bdPane.bd.openFolder() }
+                        }
+                        Process {
+                            id: bdDirPick
+                            command: ["sh", "-c", "if command -v zenity >/dev/null; then zenity --file-selection --directory --filename=\"$1/\"; " +
+                                      "elif command -v kdialog >/dev/null; then kdialog --getexistingdirectory \"$1\"; fi", "sh", bdPane.bd ? bdPane.bd.folder : ""]
+                            stdout: StdioCollector { onStreamFinished: { var d = text.trim(); if (d !== "" && root.bar) root.bar.bdDir = d; } }
+                        }
+                    }
+                }
+
+                SLabel { t: pal; header: true; text: I18n.tr("Network") }
+                SCard {
+                    t: pal
+                    SRow {
+                        t: pal; title: I18n.tr("Check")
+                        subtitle: !bdPane.ck ? I18n.tr("See whether anything blocks BananaDrop")
+                                 : (bdPane.ck.toolMissing ? I18n.tr("The macshell-bananadrop helper is missing: reinstall or update MacShell Plus")
+                                 : (bdPane.ck.ufw ? I18n.tr("The ufw firewall is on: allow BananaDrop with  sudo ufw allow 53317  (once)")
+                                 : I18n.tr("Nothing blocks it")))
+                        SButton { t: pal; text: bdPane.bd && bdPane.bd.checking ? I18n.tr("Checking…") : I18n.tr("Check"); onClicked: if (bdPane.bd) bdPane.bd.runCheck() }
+                    }
+                    SRow {
+                        t: pal; title: I18n.tr("Get LocalSend for your other devices")
+                        subtitle: I18n.tr("App Store, Google Play and localsend.org")
+                        SButton { t: pal; text: I18n.tr("Open Website"); onClicked: if (bdPane.bd) bdPane.bd.openLocalSendSite() }
+                    }
+                }
+                SLabel { t: pal; text: I18n.tr("Public and school networks (eduroam, hotels) often block devices from seeing each other. If no device shows up there, use a home network or a phone hotspot. The LocalSend app on this PC must be closed while BananaDrop is on.") }
             }
         }
 
@@ -2928,7 +3182,8 @@ Scope {
                             { type: "calendar", name: I18n.tr("Calendar"), hint: I18n.tr("Today's date and the month"), styles: [["liquid", I18n.tr("Liquid Glass")], ["normal", I18n.tr("Normal")]] },
                             { type: "clock",    name: I18n.tr("Clock"),    hint: I18n.tr("Analog clock face"), styles: [["liquid", I18n.tr("Liquid Glass")], ["light", I18n.tr("Light")], ["dark", I18n.tr("Dark")]] },
                             { type: "player",   name: I18n.tr("Player"),   hint: I18n.tr("Now Playing with controls and lyrics"), styles: [["liquid", I18n.tr("Liquid Glass")], ["light", I18n.tr("Light")], ["dark", I18n.tr("Dark")]] },
-                            { type: "image",    name: I18n.tr("Image"),    hint: I18n.tr("Your own picture (you choose the file)"), styles: [["normal", I18n.tr("Photo")]] }
+                            { type: "image",    name: I18n.tr("Image"),    hint: I18n.tr("Your own picture (you choose the file)"), styles: [["normal", I18n.tr("Photo")]] },
+                            { type: "devices",  name: I18n.tr("iPhone & AirPods"), hint: I18n.tr("Battery of your iPhone, each AirPod and the case (needs Tether, see Settings › iPhone & AirPods)"), styles: [["liquid", I18n.tr("Liquid Glass")], ["normal", I18n.tr("Normal")]] }
                         ]
                         delegate: Item {
                             id: addRow
@@ -4392,7 +4647,7 @@ Scope {
                             y: 138
                             width: parent.width
                             horizontalAlignment: Text.AlignHCenter
-                            text: I18n.tr("Version 0.5.3.3 \u2022 Hyprland \u2022 Quickshell")
+                            text: I18n.tr("Version 0.5.3.4 \u2022 Hyprland \u2022 Quickshell")
                             color: pal.text2
                             font.family: root.fontForWeight(Font.Normal, pal.fam)
                             font.pixelSize: 12
@@ -6375,7 +6630,7 @@ Scope {
                                     fillMode: Image.PreserveAspectFit
                                     smooth: true
                                     mipmap: true
-                                    asynchronous: true
+                                    asynchronous: !String(source).startsWith("image://icon/")
                                 }
                                 MultiEffect {
                                     visible: !cell.isSep && !cell.thumbReady

@@ -675,5 +675,14 @@ var strings = {
     "Yesterday": "Вчера",
     "days ago": "дн. назад",
     "Loading recent files…": "Загрузка недавних файлов…",
-    "No recent files": "Нет недавних файлов"
+    "No recent files": "Нет недавних файлов",
+
+    // second screen picker
+    "Second Screen": "Второй экран",
+    "Duplicate": "Дублировать",
+    "Extend": "Расширить",
+    "screens": "экр.",
+    "Same picture on both": "Одинаковое изображение",
+    "One desktop across both": "Один рабочий стол на двух",
+    "Connect a screen to duplicate or extend onto it.": "Подключите экран, чтобы дублировать или расширить."
 };

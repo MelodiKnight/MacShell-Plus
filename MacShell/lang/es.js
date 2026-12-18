@@ -697,5 +697,14 @@ var strings = {
     "Paused": "En pausa",
     "Running": "En ejecución",
     "No alarms": "Sin alarmas",
-    "Loading…": "Cargando…"
+    "Loading…": "Cargando…",
+
+    // second screen picker
+    "Second Screen": "Segunda pantalla",
+    "Duplicate": "Duplicar",
+    "Extend": "Extender",
+    "screens": "pantallas",
+    "Same picture on both": "La misma imagen en ambas",
+    "One desktop across both": "Un escritorio en ambas",
+    "Connect a screen to duplicate or extend onto it.": "Conecta una pantalla para duplicar o extender."
 };

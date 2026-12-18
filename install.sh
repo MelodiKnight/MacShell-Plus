@@ -102,7 +102,7 @@ LOGIN_ACTION=""   # setup | remove | status | sync
 BIN_DIR="$STATE_DIR/bin"
 BACKUP_DIR="$STATE_DIR/backups"
 # helper commands the shell calls by name (tools/ in the repository)
-TOOLS=(macshell-theme macshell-wallsearch macshell-desk-paste macshell-sysupdate macshell-restart macshell-darkmode-toggle)
+TOOLS=(macshell-theme macshell-wallsearch macshell-desk-paste macshell-sysupdate macshell-restart macshell-darkmode-toggle macshell-tether macshell-bananadrop)
 HYPR_MAC_DIR="$CONFIG_HOME/hypr-macshell"
 SCRIPTS_DIR="$HYPR_MAC_DIR/scripts"
 APPS_DIR="$DATA_HOME/applications"
@@ -1709,7 +1709,7 @@ install_extras() {
     else
         say "  ${D}- no macshell-update tool in the source: use  macshell-install  (it checks GitHub and updates)${N}"
     fi
-    # helper commands: icon / cursor themes, online wallpapers, desktop paste, system updates, restart, dark mode
+    # helper commands: icon / cursor themes, online wallpapers, desktop paste, system updates, restart, dark mode, iPhone & AirPods (Tether)
     n=0
     mkdir -p "$BIN_DIR" "$LINK_DIR"
     for f in "${TOOLS[@]}"; do

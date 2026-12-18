@@ -1,0 +1,406 @@
+#!/usr/bin/env python3
+# macshell-tether — MacShell Plus bridge to Tether (github.com/zackb/tether), which links an iPhone and AirPods to Linux.
+#
+# MacShell only reads what the Tether daemon already publishes on its local socket ($XDG_RUNTIME_DIR/tether/tetherd.sock,
+# newline-delimited JSON, see Tether's docs/PROTOCOL.md). Nothing here talks to the phone itself.
+#
+#   macshell-tether check                    one JSON object: what is installed / running / paired, and what setup is left
+#   macshell-tether watch                    JSON lines: the iPhone + AirPods state, a new line each time it changes
+#   macshell-tether mode off|anc|transparency|adaptive      AirPods listening mode
+#   macshell-tether audio here|phone|auto    where the iPhone's audio plays
+#   macshell-tether airpods on|off           let Tether manage the AirPods (battery, listening mode)
+#   macshell-tether connect-airpods          connect the paired AirPods
+#   macshell-tether setup                    interactive: install / start / pair, step by step (run it in a terminal)
+import json
+import os
+import re
+import select
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+def runtime_dir():
+    return os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
+
+def sock_paths():
+    base = runtime_dir()
+    return [base + "/tether/tetherd.sock", base + "/tetherd.sock"]
+
+def connect():
+    for p in sock_paths():
+        if os.path.exists(p):
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                s.connect(p)
+                return s
+            except OSError:
+                s.close()
+    return None
+
+def request(cmd, timeout=3.0, **args):
+    """Send one command, return the first JSON reply (or None)."""
+    s = connect()
+    if s is None:
+        return None
+    try:
+        s.settimeout(timeout)
+        msg = dict(args)
+        msg["command"] = cmd
+        s.sendall((json.dumps(msg) + "\n").encode())
+        buf = b""
+        end = time.time() + timeout
+        while time.time() < end:
+            try:
+                chunk = s.recv(65536)
+            except socket.timeout:
+                break
+            if not chunk:
+                break
+            buf += chunk
+            while b"\n" in buf:
+                line, buf = buf.split(b"\n", 1)
+                line = line.strip()
+                if not line or line == b"OK":
+                    if line == b"OK":
+                        return {"ok": True}
+                    continue
+                try:
+                    return json.loads(line)
+                except ValueError:
+                    continue
+        return None
+    except OSError:
+        return None
+    finally:
+        s.close()
+
+def installed():
+    return shutil.which("tetherd") is not None or shutil.which("tether") is not None
+
+def tether_version():
+    try:
+        out = subprocess.run(["tether", "--version"], capture_output=True, text=True, timeout=3).stdout
+        m = re.search(r"\d+\.\d+(\.\d+)?", out)
+        return m.group(0) if m else ""
+    except Exception:
+        return ""
+
+def service_state():
+    try:
+        r = subprocess.run(["systemctl", "--user", "is-enabled", "tetherd.service"], capture_output=True, text=True, timeout=3)
+        return r.stdout.strip() or "unknown"
+    except Exception:
+        return "unknown"
+
+# ── the combined state MacShell shows ──
+def build_state(conn, pods, status, devs):
+    devices = (devs or {}).get("devices") or []
+    want = (status or {}).get("device_address") or ""
+    phone_dev = None
+    for d in devices:
+        if want and d.get("address", "").upper() == want.upper():
+            phone_dev = d
+            break
+    if phone_dev is None:
+        for d in devices:
+            if d.get("iphone") and d.get("bonded"):
+                phone_dev = d
+                break
+    pods_dev = None
+    for d in devices:
+        if d.get("airpods") and d.get("paired"):
+            if pods_dev is None or d.get("connected"):
+                pods_dev = d
+    conn = conn or {}
+    pods = pods or {}
+    status = status or {}
+    battery = conn.get("battery")
+    phone_connected = bool(conn.get("classic_connected") or conn.get("le_connected"))
+    pods_addr = pods.get("address") or ""
+    def lvl(v):
+        return v if isinstance(v, int) and 0 <= v <= 100 else -1
+    name = pods.get("name") or (pods_dev or {}).get("name") or ""
+    name = re.sub(r"\s*-\s*Find My\s*$", "", name)
+    phone_name = (phone_dev or {}).get("name") or ""
+    setup = ((status.get("capability") or {}).get("setup")) or []
+    return {
+        "installed": True,
+        "daemon": True,
+        "phone": {
+            "paired": phone_dev is not None or bool(want),
+            "name": phone_name or "iPhone",
+            "address": want or (phone_dev or {}).get("address", ""),
+            "connected": phone_connected,
+            "present": bool(conn.get("device_present")),
+            "battery": battery if isinstance(battery, int) and 0 <= battery <= 100 else -1,
+            "reason": conn.get("link_reason") or "",
+        },
+        "airpods": {
+            "enabled": bool(status.get("airpods_enabled")),
+            "paired": pods_dev is not None,
+            "name": name or "AirPods",
+            "address": pods_addr or (pods_dev or {}).get("address", ""),
+            "connected": bool(pods_addr) or bool((pods_dev or {}).get("connected")),
+            "live": pods.get("status") == "live",
+            "status": pods.get("status") or "idle",
+            "reason": pods.get("reason") or "",
+            "left": lvl(pods.get("left")),
+            "right": lvl(pods.get("right")),
+            "case": lvl(pods.get("case")),
+            "anc": pods.get("anc") or "",
+            "in_ear": pods.get("in_ear") or 0,
+        },
+        "audio": {
+            "setting": status.get("phone_audio") or "auto",
+            "route": status.get("phone_audio_route") or "unavailable",
+        },
+        "setup": [x.get("command", "") for x in setup if isinstance(x, dict)],
+        "class_ok": bool((status.get("capability") or {}).get("class_ok", True)),
+    }
+
+def offline_state():
+    return {"installed": installed(), "daemon": False}
+
+def fetch_all():
+    conn = request("bt_connection")
+    if conn is None:
+        return None
+    return {
+        "conn": conn,
+        "pods": request("bt_airpods"),
+        "status": request("bt_status"),
+        "devs": request("bt_list_devices"),
+    }
+
+def cmd_check():
+    out = {"installed": installed(), "version": tether_version() if installed() else "", "service": service_state() if installed() else "missing"}
+    parts = fetch_all() if out["installed"] else None
+    out["daemon"] = parts is not None
+    if parts:
+        st = build_state(parts["conn"], parts["pods"], parts["status"], parts["devs"])
+        out.update({"phone": st["phone"], "airpods": st["airpods"], "setup": st["setup"], "class_ok": st["class_ok"]})
+    steps = []
+    if not out["installed"]:
+        steps.append("install")
+    elif not out["daemon"]:
+        steps.append("daemon")
+    else:
+        if not out["phone"]["paired"]:
+            steps.append("pair-phone")
+        if out["setup"]:
+            steps.append("bt-class")
+        if not out["airpods"]["enabled"]:
+            steps.append("airpods-enable")
+    out["steps"] = steps
+    # the adapter class only matters for iPhone notifications / messages, not for batteries or AirPods
+    out["ready"] = not [x for x in steps if x != "bt-class"]
+    print(json.dumps(out), flush=True)
+
+def cmd_watch():
+    """Print the state as one JSON line whenever it changes. Survives the daemon coming and going."""
+    last = None
+    def emit(o):
+        nonlocal last
+        line = json.dumps(o, sort_keys=True)
+        if line != last:
+            last = line
+            print(line, flush=True)
+    while True:
+        parts = fetch_all() if installed() else None
+        if parts is None:
+            emit(offline_state())
+            time.sleep(5)
+            continue
+        state = dict(parts)
+        emit(build_state(state["conn"], state["pods"], state["status"], state["devs"]))
+        sub = connect()
+        if sub is None:
+            time.sleep(5)
+            continue
+        try:
+            sub.sendall(b'{"command":"subscribe"}\n')
+            buf = b""
+            next_poll = time.time() + 30          # a safety net: the daemon only broadcasts changes
+            while True:
+                wait = max(0.1, next_poll - time.time())
+                r, _, _ = select.select([sub], [], [], wait)
+                if not r:
+                    parts = fetch_all()
+                    if parts is None:
+                        break
+                    state = parts
+                    emit(build_state(state["conn"], state["pods"], state["status"], state["devs"]))
+                    next_poll = time.time() + 30
+                    continue
+                chunk = sub.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk
+                dirty = False
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    try:
+                        ev = json.loads(line)
+                    except ValueError:
+                        continue
+                    c = ev.get("command", "")
+                    if c == "bt_connection_changed":
+                        state["conn"] = ev; dirty = True
+                        state["devs"] = request("bt_list_devices") or state["devs"]
+                    elif c == "bt_airpods":
+                        state["pods"] = ev; dirty = True
+                    elif c == "bt_status":
+                        state["status"] = ev; dirty = True
+                    elif c in ("bt_devices",):
+                        state["devs"] = ev; dirty = True
+                    elif c in ("bt_pair_result", "bt_unpair_result"):
+                        state["devs"] = request("bt_list_devices") or state["devs"]
+                        state["status"] = request("bt_status") or state["status"]
+                        dirty = True
+                if dirty:
+                    emit(build_state(state["conn"], state["pods"], state["status"], state["devs"]))
+        except OSError:
+            pass
+        finally:
+            try:
+                sub.close()
+            except OSError:
+                pass
+        time.sleep(1)
+
+def send(cmd, **args):
+    r = request(cmd, **args)
+    if r is None:
+        print("Tether is not running", file=sys.stderr)
+        return 1
+    if isinstance(r, dict) and r.get("success") is False:
+        print(r.get("message") or "Tether refused it", file=sys.stderr)
+        return 1
+    return 0
+
+# ── interactive setup (run in a terminal) ──
+def ask(q, default=True):
+    hint = "[Y/n]" if default else "[y/N]"
+    try:
+        a = input("%s %s " % (q, hint)).strip().lower()
+    except EOFError:
+        return default
+    return default if a == "" else a.startswith("y")
+
+def say(t):
+    print("\033[1m%s\033[0m" % t, flush=True)
+
+def run(cmd):
+    print("  $ " + " ".join(cmd), flush=True)
+    return subprocess.call(cmd)
+
+def cmd_setup():
+    say("MacShell · iPhone & AirPods (Tether) setup\n")
+    # 1 · install
+    if not installed():
+        helper = shutil.which("yay") or shutil.which("paru")
+        if helper and ask("Tether is not installed. Install it from the AUR (tether-bin)?"):
+            if run([helper, "-S", "--needed", "tether-bin"]) != 0:
+                print("The install did not finish."); return 1
+        else:
+            print("Install Tether from https://github.com/zackb/tether (packages for Arch, Fedora, Debian/Ubuntu, Nix, Flatpak), then run this again.")
+            return 1
+    say("✓ Tether is installed")
+    # 2 · daemon
+    if request("bt_status") is None:
+        if ask("The Tether daemon is not running. Start it now and at every login?"):
+            run(["systemctl", "--user", "enable", "--now", "tetherd.service"])
+            for _ in range(20):
+                if request("bt_status") is not None:
+                    break
+                time.sleep(0.5)
+        if request("bt_status") is None:
+            print("The daemon did not start. See: journalctl --user -u tetherd"); return 1
+    say("✓ The Tether daemon is running")
+    # 3 · Bluetooth adapter class (needs root once; Tether tells us the exact unit)
+    st = request("bt_status") or {}
+    for step in ((st.get("capability") or {}).get("setup") or []):
+        c = step.get("command", "")
+        m = re.fullmatch(r"sudo systemctl enable --now (tether-btclass@hci\d+)", c)
+        print("\n" + (step.get("what") or ""))
+        if m and ask("Run  %s  now?" % c):
+            run(["sudo", "systemctl", "enable", "--now", m.group(1)])
+        elif not m:
+            print("Run it yourself:  " + c)
+    # 4 · iPhone
+    st = request("bt_status") or {}
+    devs = (request("bt_list_devices") or {}).get("devices") or []
+    if not st.get("device_address"):
+        print("\nNo iPhone is paired with Tether yet. On the iPhone, open Settings › Bluetooth and keep it open.")
+        if ask("Scan for it now?"):
+            request("bt_scan")
+            time.sleep(8)
+            devs = (request("bt_list_devices") or {}).get("devices") or []
+        cands = [d for d in devs if d.get("iphone") or d.get("apple_nearby")]
+        if not cands:
+            print("No iPhone found. Pair it from the Tether app (tether-gtk) instead, then run this again.")
+        else:
+            for i, d in enumerate(cands, 1):
+                print("  %d) %s  %s" % (i, d.get("name") or "?", d.get("address")))
+            try:
+                pick = int(input("Which one? [1] ").strip() or "1")
+            except (ValueError, EOFError):
+                pick = 1
+            d = cands[max(1, min(pick, len(cands))) - 1]
+            run(["tether", "bt", "pair", d["address"]])
+    else:
+        say("✓ iPhone paired")
+    # 5 · AirPods
+    st = request("bt_status") or {}
+    if not st.get("airpods_enabled"):
+        if ask("\nLet Tether manage your AirPods (battery of each bud and the case, listening mode)?"):
+            send("bt_airpods_enable", enabled=True)
+    devs = (request("bt_list_devices") or {}).get("devices") or []
+    if not any(d.get("airpods") and d.get("paired") for d in devs):
+        print("\nAirPods are not paired with this computer yet. Open the case, hold its button until the light flashes white,\n"
+              "then pair them in MacShell's Bluetooth menu. They show up in MacShell by themselves after that.")
+    else:
+        say("✓ AirPods paired")
+    print("\nDone. MacShell picks the changes up by itself.")
+    try:
+        input("Press Enter to close.")
+    except EOFError:
+        pass
+    return 0
+
+def main(argv):
+    if len(argv) < 2 or argv[1] in ("-h", "--help", "help"):
+        for l in open(__file__).read().splitlines()[1:]:
+            if not l.startswith("#"): break
+            print(l[2:])
+        return 0
+    c = argv[1]
+    if c == "check":
+        cmd_check(); return 0
+    if c == "watch":
+        try:
+            cmd_watch()
+        except (KeyboardInterrupt, BrokenPipeError):
+            pass
+        return 0
+    if c == "mode" and len(argv) > 2 and argv[2] in ("off", "anc", "transparency", "adaptive"):
+        return send("bt_airpods_mode", mode=argv[2])
+    if c == "audio" and len(argv) > 2 and argv[2] in ("here", "phone", "auto"):
+        return send("bt_set_phone_audio", route=argv[2])
+    if c == "airpods" and len(argv) > 2 and argv[2] in ("on", "off"):
+        return send("bt_airpods_enable", enabled=(argv[2] == "on"))
+    if c == "connect-airpods":
+        devs = (request("bt_list_devices") or {}).get("devices") or []
+        for d in devs:
+            if d.get("airpods") and d.get("paired"):
+                return send("bt_airpods_connect", address=d["address"])
+        print("No paired AirPods", file=sys.stderr); return 1
+    if c == "setup":
+        return cmd_setup()
+    print("unknown command: " + " ".join(argv[1:]), file=sys.stderr)
+    return 2
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

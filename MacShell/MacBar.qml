@@ -159,6 +159,13 @@ Scope {
     property real glassGrain: 0.015
     property real glassLiquid: 1.0
     property real glassBlur: 5
+    // Control Center box (Settings → Control Center → Background blur): one glass box behind all the controls, blur in px.
+    // Below 4 px the box itself fades out too, and at 0 there is no box (the controls float on their own, the old look).
+    property real ccBoxBlur: 0
+    // true while that slider is held (and a moment after): the Control Center opens on the focused screen as a live preview
+    property bool ccPreview: false
+    function ccPreviewHold(held) { if (held) { ccPreviewOff.stop(); ccPreview = true; } else ccPreviewOff.restart(); }
+    Timer { id: ccPreviewOff; interval: 1200; onTriggered: root.ccPreview = false }
     // ── Keyboard / Mouse / Trackpad (Settings): applied live to Hyprland with `hyprctl eval`, remembered here ──
     property int kbRepeatRate: 35
     property int kbRepeatDelay: 250
@@ -406,6 +413,27 @@ Scope {
     property bool showSeconds: false
     property bool showBatteryPercent: true
     property bool batteryWarnings: true       // low battery popup (MacBattery.qml)   [local addition]
+    // iPhone & AirPods through Tether (MacTether.qml, Settings › iPhone & AirPods). Off by default: Tether may not be installed.
+    property bool tetherOn: false
+    property bool tetherBarPct: true          // the menu bar icon shows the battery percentage next to it
+    property bool tetherHideTray: true        // hide the Tether app's own tray icon (MacShell shows the devices itself)
+    readonly property var tether: hub ? hub.tether : null
+    // BananaDrop (Settings › BananaDrop): AirDrop-style sharing with LocalSend devices   [local addition]
+    property bool bdOn: false
+    property string bdMode: "everyone"        // who may send to this PC: off | contacts | everyone (always asks first)
+    property string bdName: ""                // name other devices see ("" = the PC's hostname)
+    property string bdDir: ""                 // where received files go ("" = ~/Downloads)
+    readonly property var bananadrop: hub ? hub.bananadrop : null
+    signal bdIncoming()
+    Connections { target: root.bananadrop; function onIncoming() { root.bdIncoming(); } }
+    function setBdOn(on) { bdOn = on; setBarWidget("bananadrop", on); }
+    // turning it on adds the menu bar icon and the Control Center tile; turning it off takes them away again
+    function setTetherOn(on) {
+        tetherOn = on;
+        setBarWidget("tether", on);
+        if (on) { ccAddAboveDisplay("tether"); if (ccControls.indexOf("tether") < 0) ccAdd("tether"); }
+        else if (ccControls.indexOf("tether") >= 0) ccRemove("tether");
+    }
     property bool showTray: true
     property bool showSearch: true
     property bool weekStartsMonday: false
@@ -423,10 +451,11 @@ Scope {
     property bool screenshotClipboard: true   // also copy it to the clipboard
     property bool screenshotNotify: true      // "Screenshot saved" notification
     property int spotRequest: 0
+    property bool spotWarm: false      // set by the workspace overview while it is open: Spotlight's window stays mapped (hidden) so it opens at once
     property string spotWant: "home"          // which Spotlight panel the next request opens: home | clip | emoji | apps
     property int nightTemp: 4000
     // Control Center: ids of the enabled controls, in order (edit with Control Center → Edit Controls)
-    property var ccControls: ["wifi", "nowplaying", "bluetooth", "airplane", "focus", "record", "nightshift", "keepawake", "batterysaver", "display", "sound"]
+    property var ccControls: ["wifi", "nowplaying", "bluetooth", "airplane", "focus", "record", "nightshift", "keepawake", "batterysaver", "screens", "display", "sound"]
     // Control Center: where each control sits, "id:col:row" strings (a string list so the settings signature notices changes). Controls
     // without an entry are placed first-fit; once the user edits the layout every control gets an entry, so nothing re-flows by itself.
     property var ccPos: []
@@ -435,6 +464,7 @@ Scope {
     property bool ccEditing: false             // Control Center is in "Edit Controls" mode (shows the empty cells and two spare rows)
     property bool barMigUpd: false             // one-time: add the System updates button to an existing bar layout (local addition)
     property bool ccMigSaver: false            // one-time: add the Battery Saver tile to an existing Control Center layout (local addition)
+    property bool ccMigScreens: false          // one-time: the same for the Second Screen tile (local addition)
     property bool ccMigRec: false              // one-time: add the Screen Recording tile to an existing Control Center layout
     property bool recording: false
     property int recSecs: 0
@@ -452,10 +482,10 @@ Scope {
     property bool recentLoading: false
 
     readonly property var settingKeys: ["barEnabled", "darkMode", "appearanceMode", "accent", "fontFamily", "barHeight", "uiScaleAuto", "uiScaleManual", "glassOpacity",
-        "barStyle", "barGlass", "glassRim", "glassGrain", "glassLiquid", "glassBlur", "barBgOpacity", "glassRealtime", "liveWallGlass", "glassDebug", "wallpaperPath", "use24h", "language", "showDate",
-        "showSeconds", "showBatteryPercent", "batteryWarnings", "showTray", "showSearch",
+        "barStyle", "barGlass", "glassRim", "glassGrain", "glassLiquid", "glassBlur", "ccBoxBlur", "barBgOpacity", "glassRealtime", "liveWallGlass", "glassDebug", "wallpaperPath", "use24h", "language", "showDate",
+        "showSeconds", "showBatteryPercent", "batteryWarnings", "tetherOn", "tetherBarPct", "tetherHideTray", "bdOn", "bdMode", "bdName", "bdDir", "showTray", "showSearch",
         "spotlightEnabled", "reduceMotion", "ccEnabled", "notificationsEnabled", "clockAppEnabled", "ccStyle", "barLogoMode", "barCustomLogoPath", "barWidgets", "weekStartsMonday", "terminal", "launcher",
-        "filesCmd", "clipboardCmd", "appUsage", "clipHistory", "clipAutoPaste", "emojiRecent", "screenshotDir", "screenshotDesktop", "screenshotSave", "screenshotClipboard", "screenshotNotify", "nightTemp", "ccControls", "ccPos", "ccSizes", "ccMigRec", "ccMigSaver", "barMigUpd", "wallpaperDir", "wallpaperFavs", "wpProvider", "wpRes", "wpFilt", "wallpaperCmd", "wallpaperVideo", "wpRestorePath", "uiSounds", "gamingMode", "gamingAuto", "ccMigGame", "lockArtBackground",
+        "filesCmd", "clipboardCmd", "appUsage", "clipHistory", "clipAutoPaste", "emojiRecent", "screenshotDir", "screenshotDesktop", "screenshotSave", "screenshotClipboard", "screenshotNotify", "nightTemp", "ccControls", "ccPos", "ccSizes", "ccMigRec", "ccMigSaver", "ccMigScreens", "barMigUpd", "wallpaperDir", "wallpaperFavs", "wpProvider", "wpRes", "wpFilt", "wallpaperCmd", "wallpaperVideo", "wpRestorePath", "uiSounds", "gamingMode", "gamingAuto", "ccMigGame", "lockArtBackground",
         "lockClockStyle", "switcherStyle", "lockClockFont", "lockClockWeight", "lockClockMaterial", "lockClockIntensity", "lockClockTint", "lockClockDate", "autoContrast", "wallpaperAppearance", "wpPairLight", "wpPairDark",
         "notifDnd", "dnd", "nightOn", "keepAwake",
         "kbRepeatRate", "kbRepeatDelay", "mouseSens", "mouseNatural", "tpNatural", "tpTap", "tpDwt", "tpScroll"]
@@ -498,13 +528,15 @@ Scope {
         { id: "nightshift", label: I18n.tr("Night Shift"),   glyph: "nightshift", w: 1, h: 1, sizes: ccBtnSizes },
         { id: "keepawake",  label: I18n.tr("Keep Awake"),    glyph: "coffee",     w: 1, h: 1, sizes: ccBtnSizes },
         { id: "batterysaver", label: I18n.tr("Battery Saver"), glyph: "bolt",     w: 4, h: 1, sizes: [[1, 1], [2, 1], [2, 2], [4, 1]] },
+        { id: "screens",    label: I18n.tr("Second Screen"), glyph: "monitor",    w: 4, h: 1, sizes: [[1, 1], [2, 1], [2, 2], [4, 1]] },
+        { id: "tether",     label: I18n.tr("iPhone & AirPods"), glyph: "airpods", w: 2, h: 1, sizes: ccBtnSizes },
         { id: "gaming",     label: I18n.tr("Game Mode"),     glyph: "gamepad",    w: 2, h: 1, sizes: ccBtnSizes },
         { id: "record",     label: I18n.tr("Screen Recording"), glyph: "record",  w: 2, h: 1, sizes: ccBtnSizes },
         { id: "nowplaying", label: I18n.tr("Now Playing"),   glyph: "note",       w: 2, h: 2, sizes: [[2, 2], [4, 1], [4, 2]] },
         { id: "display",    label: I18n.tr("Display"),       glyph: "sun",        w: 4, h: 1, sizes: [[4, 1]] },
         { id: "sound",      label: I18n.tr("Sound"),         glyph: "speaker",    w: 4, h: 1, sizes: [[4, 1]] }
     ]
-    readonly property var ccDefault: ["wifi", "nowplaying", "bluetooth", "airplane", "focus", "record", "nightshift", "keepawake", "batterysaver", "display", "sound"]
+    readonly property var ccDefault: ["wifi", "nowplaying", "bluetooth", "airplane", "focus", "record", "nightshift", "keepawake", "batterysaver", "screens", "display", "sound"]
     // the control's definition with the size picked for it (the default when none is saved, or when the saved one isn't allowed any more)
     function ccDef(id) {
         for (var i = 0; i < ccCatalog.length; i++) {
@@ -593,6 +625,21 @@ Scope {
             o.push(it.id + ":" + (it.id === moveId ? mc : it.col) + ":" + (it.id === moveId ? mr : it.row));
         }
         return o;
+    }
+    // a new control gets a row of its own above the sliders: what sits from Display down moves one row lower (nothing happens when the grid is full)
+    function ccAddAboveDisplay(id) {
+        var cs = ccControls.slice();
+        if (cs.indexOf(id) >= 0) return;
+        var plan = ccLayout(cs, 0), dr = -1, cp = [], k;
+        if (plan.rows >= ccMaxRows) return;
+        for (k = 0; k < plan.items.length; k++) if (plan.items[k].id === "display") dr = plan.items[k].row;
+        if (dr >= 0) {
+            for (k = 0; k < plan.items.length; k++) { var it = plan.items[k]; cp.push(it.id + ":" + it.col + ":" + (it.row >= dr ? it.row + 1 : it.row)); }
+            cp.push(id + ":0:" + dr);
+            ccPos = cp;
+        }
+        var di = cs.indexOf("display"); cs.splice(di >= 0 ? di : cs.length, 0, id);
+        ccControls = cs;
     }
     function ccCanAdd(id) {
         if (ccControls.indexOf(id) >= 0) return false;
@@ -1010,6 +1057,25 @@ Scope {
                 ctx.beginPath(); ctx.arc(9, 9.8, 5.9, PI, 0, false); ctx.stroke();
                 rrect(2.5, 9.4, 3.3, 5.8, 1.5); ctx.fill();
                 rrect(12.2, 9.4, 3.3, 5.8, 1.5); ctx.fill();
+            } else if (k === "bananadrop") {    // BananaDrop, local addition (AirDrop-style rings)
+            for (var ri = 0; ri < 3; ri++) {
+                var rr = 2.6 + ri * 2.75;
+                ctx.beginPath(); ctx.arc(9, 9.6, rr, PI * 0.72, PI * 2.28, false); ctx.stroke();
+            }
+            circ(9, 9.6, 1.15); ctx.fill();
+        } else if (k === "iphone") {         // iphone: rounded body + Dynamic Island (Tether, local addition)
+                rrect(4.9, 1.6, 8.2, 14.8, 2.3); ctx.stroke();
+                rrect(7.5, 3.3, 3, 1.2, 0.6); ctx.fill();
+            } else if (k === "airpods") {        // airpods.pro: two buds, stems hanging inwards (Tether, local addition)
+                for (var sd = -1; sd <= 1; sd += 2) {
+                    var bx = 9 + sd * 4.0;
+                    ctx.save(); ctx.translate(bx, 6.4); ctx.scale(1.0, 0.9); ctx.beginPath(); ctx.arc(0, 0, 3.0, 0, PI * 2); ctx.restore(); ctx.fill();
+                    rrect(sd < 0 ? bx + 0.3 : bx - 2.2, 7.2, 1.9, 8.6, 0.95); ctx.fill();
+                }
+            } else if (k === "airpodscase") {    // the charging case
+                rrect(3, 4.2, 12, 10.4, 3.4); ctx.stroke();
+                line(3.4, 7.6, 14.6, 7.6);
+                circ(9, 11.4, 0.8); ctx.fill();
             } else if (k === "monitor") {
                 rrect(2, 3, 14, 9.4, 1.8); ctx.stroke();
                 line(6.4, 15.4, 11.6, 15.4); line(9, 12.4, 9, 15.4);
@@ -1412,6 +1478,7 @@ Scope {
         property real liquidMul: 1.0        // scales refraction / dispersion / magnify of every slab in this context
         property real magnifyMul: 1.0       // 0 = no vertical lens across the whole slab: what is behind lines up exactly with the real screen
         property real paneOpacity: 1.0      // <1 lets the compositor blur show through the shader pane
+        property real fade: 1.0             // fades every slab of this context out (0 = invisible glass); the Control Center's slider
         property real rim: 0.45
         property real rimTint: 0            // 1 = rim + border line take a brighter shade of the glass's own local colour
         property real ringW: 0              // width (px) of the thin border line along the edge, 0 = none
@@ -1520,6 +1587,7 @@ Scope {
             radius: gg.cornerR
             // identical to the Dock's "Normal Blur" pane: a translucent tint over the compositor blur
             color: gg.gx.dark ? Qt.rgba(0.10, 0.10, 0.11, gg.gx.tint) : Qt.rgba(1, 1, 1, gg.gx.tint * 0.55)
+            opacity: gg.gx.fade
             border.width: 1
             border.color: gg.gx.dark ? Qt.rgba(0, 0, 0, 0.45) : Qt.rgba(0, 0, 0, 0.12)
             Rectangle {
@@ -1542,7 +1610,8 @@ Scope {
                     height: gg.height + 2 * gg.pad
                     fragmentShader: gg.gx.shaderUrl
                     onStatusChanged: if (status === ShaderEffect.Error) gg.gx.failed()
-                    opacity: gg.gx.paneOpacity
+                    opacity: gg.gx.paneOpacity * gg.gx.fade
+                    visible: gg.gx.fade > 0.001
                     property variant src: gg.gx.src
                     property vector2d itemSize: Qt.vector2d(width, height)
                     property vector2d glassSize: Qt.vector2d(gg.width, gg.height)
@@ -1572,6 +1641,7 @@ Scope {
         // light mode: a soft frosted-white layer (brighter at the top, like a lit pane) so dark text stays readable on any backdrop
         Rectangle {
             visible: !gg.gx.dark && gg.gx.lightVeil > 0.001
+            opacity: gg.gx.fade
             anchors.fill: parent
             radius: gg.cornerR
             gradient: Gradient {
@@ -1584,6 +1654,7 @@ Scope {
         // dark mode: the same deep, even dark tint the Dock's labels / right-click menu have
         Rectangle {
             visible: gg.gx.veil > 0.001
+            opacity: gg.gx.fade
             anchors.fill: parent
             radius: gg.cornerR
             gradient: Gradient {
@@ -2067,7 +2138,7 @@ Scope {
                 source: nb.icon
                 sourceSize.width: 96; sourceSize.height: 96
                 fillMode: Image.PreserveAspectFit
-                asynchronous: true; smooth: true
+                asynchronous: !String(source).startsWith("image://icon/"); smooth: true
             }
         }
         Column {
@@ -3060,6 +3131,16 @@ Scope {
     Timer { id: fileDebounce; interval: 260; onTriggered: {
         if (root.fileQuery.length > 0 && !fileSearchProc.running) { root.fileSearchFor=root.fileQuery; root.fileSearchPending=true; fileSearchProc.running=true; }
     } }
+    // starts the file search for the Spotlight query; called from change handlers, never from the spResults binding
+    // (writing fileQuery/fileHits inside that binding was the "Binding loop detected for spResults" warning)
+    function syncFileSearch(mode, q) {
+        if (mode !== "home") return;
+        var s = (q || "").trim().toLowerCase();
+        if (/^(file|find)\s+/i.test(q || "")) {
+            var fq = s.replace(/^(file|find)\s+/, "").trim();
+            if (fq !== "" && fileQuery !== fq) updateFileSearch(fq);
+        } else if (s.length >= 2 && fileQuery !== s) updateFileSearch(s);
+    }
     function updateFileSearch(q) { fileQuery=q; fileHits=[]; fileSearchPending=true; fileDebounce.restart(); }
     // best matches first: the name itself (exact, start, start of a word, anywhere), then shallow paths and the usual folders
     readonly property var fileHomeDirs: ["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos", "OneDrive"]
@@ -3748,7 +3829,6 @@ Scope {
                 if (out.length === 0) out.push({title:recentLoading?I18n.tr("Loading recent files…"):I18n.tr("No recent files"),sub:I18n.tr("Files"),glyph:"folder",run:function(){}});
                 return out;
             }
-            if(fileQuery!==fq) updateFileSearch(fq);
             out=fileItems(fq); if(out.length===0) out.push({title:fileSearchPending?I18n.tr("Searching files…"):I18n.tr("No matching files"),sub:I18n.tr("Files"),glyph:"folder",run:function(){}});
             return out;
         }
@@ -3759,7 +3839,6 @@ Scope {
         var acts=actionItems(q); for(var k=0;k<acts.length;k++)if(acts[k].title.toLowerCase().indexOf(s)===0)out.push(acts[k]);
         // local change: files and folders show up without typing "file " first (best matches, more with "file …")
         if (s.length >= 2) {
-            if (fileQuery !== s) updateFileSearch(s);
             var fl = fileItems(s); for (var f = 0; f < fl.length && f < 6; f++) out.push(fl[f]);
         }
         if(s.length>0) out.push({title:I18n.tr("Search the web for “")+q.trim()+"”",sub:I18n.tr("Web Search · Return to open"),glyph:"search",run:function(){Quickshell.execDetached(["xdg-open","https://search.brave.com/search?q="+encodeURIComponent(q.trim())]);}});
@@ -4307,7 +4386,7 @@ Scope {
         darkMode = true; appearanceMode = "dark"; accent = "#0a84ff"; fontFamily = "Open Runde"; glassOpacity = 0.42; glassBlur = 5; barBgOpacity = 0.10; glassRealtime = false; liveWallGlass = false;
         barStyle = "liquid"; use24h = true; showDate = true; showSeconds = false; showBatteryPercent = true;
         showTray = true; showSearch = true;
-        spotlightEnabled = true; ccEnabled = true; notificationsEnabled = true; clockAppEnabled = true; ccStyle = "tiles";
+        spotlightEnabled = true; ccEnabled = true; notificationsEnabled = true; clockAppEnabled = true; ccStyle = "tiles"; ccBoxBlur = 0;
         barLogoMode = "arch"; barCustomLogoPath = "";
         barWidgets = ["appleMenu", "appMenus", "workspaces", "updates", "volume", "keyboard", "notifications", "wifi", "bluetooth", "privacy", "controlCenter", "clock"];
         ccControls = ccDefault.slice(); ccPos = []; ccSizes = [];
@@ -4345,23 +4424,8 @@ Scope {
                 if (root.barWidgets.indexOf("updates") < 0) { var bw = root.barWidgets.slice(); bw.push("updates"); root.barWidgets = bw; }
                 saveTimer.restart();
             }
-            if (!root.ccMigSaver) {
-                root.ccMigSaver = true;
-                var cs = root.ccControls.slice();
-                if (cs.indexOf("batterysaver") < 0) {
-                    // a row of its own above the sliders: what sits from Display down moves one row lower
-                    var plan = root.ccLayout(cs, 0), dr = -1, cp = [], pk;
-                    for (pk = 0; pk < plan.items.length; pk++) if (plan.items[pk].id === "display") dr = plan.items[pk].row;
-                    if (dr >= 0 && plan.rows < root.ccMaxRows) {
-                        for (pk = 0; pk < plan.items.length; pk++) { var pi = plan.items[pk]; cp.push(pi.id + ":" + pi.col + ":" + (pi.row >= dr ? pi.row + 1 : pi.row)); }
-                        cp.push("batterysaver:0:" + dr);
-                        root.ccPos = cp;
-                    }
-                    var di = cs.indexOf("display"); cs.splice(di >= 0 ? di : cs.length, 0, "batterysaver");
-                    if (plan.rows < root.ccMaxRows) root.ccControls = cs;
-                }
-                saveTimer.restart();
-            }
+            if (!root.ccMigSaver) { root.ccMigSaver = true; root.ccAddAboveDisplay("batterysaver"); saveTimer.restart(); }
+            if (!root.ccMigScreens) { root.ccMigScreens = true; root.ccAddAboveDisplay("screens"); saveTimer.restart(); }
             if (!root.ccMigRec) {
                 root.ccMigRec = true;
                 var cl = root.ccControls.slice();
@@ -4371,7 +4435,7 @@ Scope {
             inputApplyT.restart();
             if (root.barStyle === "liquid") root.startGlass();
         }
-        onLoadFailed: { root.ccMigRec = true; root.ccMigSaver = true; root.barMigUpd = true; root.settingsReady = true; if (root.barStyle === "liquid") root.startGlass(); }
+        onLoadFailed: { root.ccMigRec = true; root.ccMigSaver = true; root.ccMigScreens = true; root.barMigUpd = true; root.settingsReady = true; if (root.barStyle === "liquid") root.startGlass(); }
     }
 
     // ═════════════ LIQUID GLASS BACKEND (same pipeline as macdock) ═════════════
@@ -5387,6 +5451,7 @@ Scope {
                 property var trayItem: null         // SystemTrayItem whose menu is open in the tray popover
                 property var trayStack: []          // submenu path (QsMenuEntry objects) inside that menu
                 Timer { interval: 1500; repeat: true; running: ui.pop === "vol"; onTriggered: root.audioTick++ }
+                property bool ccByPreview: false
                 readonly property bool toastScreen: Quickshell.screens.length === 1 || (Hyprland.focusedMonitor !== null && Hyprland.focusedMonitor.name === win.modelData.name)
                 // the Control Center IPC: the focused screen opens it
                 Connections {
@@ -5394,6 +5459,22 @@ Scope {
                     function onCcRequest(open) {
                         if (!ui.toastScreen || !root.ccEnabled) return;
                         ui.pop = (open && ui.pop !== "cc") ? "cc" : "";
+                    }
+                    // BananaDrop: a device wants to send something → show the request (focused screen, icon in the bar)
+                    function onBdIncoming() {
+                        if (!ui.toastScreen || !bdBtn.visible || ui.pop === "bdrop") return;
+                        ui.openPop("bdrop", bdBtn.mapToItem(ui, 0, 0).x);
+                    }
+                    // Settings → Control Center → Background blur: show the panel while the slider is used, close it after
+                    // (only if the preview opened it)
+                    function onCcPreviewChanged() {
+                        if (root.ccPreview) {
+                            if (!ui.toastScreen || !root.ccEnabled || ui.pop === "cc") return;
+                            ui.ccByPreview = true; ui.ccPage = ""; ui.pop = "cc";
+                        } else if (ui.ccByPreview) {
+                            ui.ccByPreview = false;
+                            if (ui.pop === "cc") ui.pop = "";
+                        }
                     }
                 }
                 readonly property bool toastsShown: toastScreen && notifToasts.count > 0
@@ -5458,6 +5539,8 @@ Scope {
                 }
                 readonly property int emCols: 12
                 readonly property bool spFull: spMode === "apps" || spMode === "clip" || spMode === "emoji"
+                onSpQueryChanged: root.syncFileSearch(spMode, spQuery)
+                onSpModeChanged: root.syncFileSearch(spMode, spQuery)
                 property var spResults: spMode === "actions" ? root.actionItems(spQuery)
                                         : (spMode === "clip" ? root.clipFiltered(spQuery)
                                         : (spMode === "emoji" ? root.emojiItems(spQuery, emCat)
@@ -5557,7 +5640,7 @@ Scope {
                     return any ? Qt.rect(x0 - 64, y0 - 64, x1 - x0 + 128, y1 - y0 + 128) : Qt.rect(0, 0, 0, 0);
                 }
                 readonly property bool isMenu: ["apple", "app", "file", "edit", "view", "window", "help"].indexOf(pop) >= 0
-                readonly property bool anyVisible: menuPop.visible || cc.visible || cal.visible || wifiPop.visible || btPop.visible || trayPop.visible || notifPop.visible || toastArea.visible || volPop.visible || kbPop.visible
+                readonly property bool anyVisible: menuPop.visible || cc.visible || cal.visible || wifiPop.visible || btPop.visible || tetherPop.visible || bdPop.visible || trayPop.visible || notifPop.visible || toastArea.visible || volPop.visible || kbPop.visible
                 onAnyVisibleChanged: root.popCount += (anyVisible ? 1 : -1)
                 onPopChanged: {
                     if (pop !== "" && pop !== "spot") toneT.restart();
@@ -6248,7 +6331,10 @@ Scope {
                             delegate: Item {
                                 id: tray
                                 required property var modelData
-                                width: 26; height: 28
+                                // the Tether app's own icon is hidden while MacShell shows the iPhone & AirPods itself (Settings › iPhone & AirPods)
+                                readonly property bool hiddenItem: root.tetherOn && root.tetherHideTray && String(modelData.id).toLowerCase() === "tether"
+                                visible: !hiddenItem
+                                width: hiddenItem ? 0 : 26; height: 28
                                 Rectangle {
                                     anchors.centerIn: parent
                                     width: parent.width - 2
@@ -6327,6 +6413,97 @@ Scope {
                                         Quickshell.execDetached(["notify-send", "-a", "MacShell", "Updates", "Checking for updates..."]);
                                     } else root.sysUpdRun();
                                 }
+                            }
+                        }
+                        // iPhone & AirPods (Tether): the AirPods while they are connected, else the iPhone, with the battery level (local addition)
+                        Item {
+                            id: tetherBtn
+                            readonly property var tt: root.tether
+                            readonly property bool on: root.tetherOn && root.barWidgetEnabled("tether") && tt !== null && tt.anyConnected
+                            readonly property bool showPods: on && tt.podsConnected
+                            readonly property int pct: !on ? -1 : (showPods ? tt.podsLow : tt.phoneBattery)
+                            visible: on
+                            width: on ? tetherRow.width + 14 : 0; height: 28
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: parent.width - 2; height: parent.height - 6; radius: 6
+                                color: ui.pop === "tether" || tetherMouse.containsMouse ? bpal.hover : "transparent"
+                            }
+                            Row {
+                                id: tetherRow
+                                anchors.centerIn: parent
+                                spacing: 4
+                                Glyph {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 16; height: 16
+                                    kind: tetherBtn.showPods ? "airpods" : "iphone"
+                                    color: tetherBtn.pct >= 0 && tetherBtn.pct <= 20 ? "#ff453a" : bpal.fg
+                                }
+                                Text {
+                                    visible: root.tetherBarPct && tetherBtn.pct >= 0
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: tetherBtn.pct + "%"
+                                    color: tetherBtn.pct <= 20 ? "#ff453a" : bpal.fg
+                                    font.family: root.fontForWeight(Font.Normal, bpal.fam); font.pixelSize: 12
+                                }
+                            }
+                            MouseArea {
+                                id: tetherMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: ui.openPop("tether", tetherBtn.mapToItem(ui, 0, 0).x)
+                            }
+                        }
+                        // BananaDrop: AirDrop-style rings; a ring of progress while something is being sent or received (local addition)
+                        Item {
+                            id: bdBtn
+                            readonly property var bd: root.bananadrop
+                            readonly property bool on: root.bdOn && root.barWidgetEnabled("bananadrop") && bd !== null
+                            readonly property bool active: on && (bd.busy || bd.request !== null)
+                            visible: on
+                            width: on ? 30 : 0; height: 28
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: parent.width - 2; height: parent.height - 6; radius: 6
+                                color: ui.pop === "bdrop" || bdMouse.containsMouse ? bpal.hover : "transparent"
+                            }
+                            Glyph {
+                                id: bdGlyph
+                                anchors.centerIn: parent
+                                width: 17; height: 17
+                                kind: "bananadrop"
+                                color: bdBtn.active ? root.accent : bpal.fg
+                                opacity: bdBtn.bd && bdBtn.bd.ok ? 1 : 0.55
+                                // incoming request: the rings pulse until it is answered
+                                SequentialAnimation on scale {
+                                    running: bdBtn.on && bdBtn.bd.request !== null
+                                    loops: Animation.Infinite
+                                    onRunningChanged: if (!running) bdGlyph.scale = 1
+                                    NumberAnimation { to: 1.18; duration: 420; easing.type: Easing.OutCubic }
+                                    NumberAnimation { to: 1.0; duration: 420; easing.type: Easing.InCubic }
+                                }
+                            }
+                            // progress ring under the icon while a transfer runs
+                            Canvas {
+                                anchors.centerIn: parent
+                                width: 22; height: 22
+                                visible: bdBtn.on && bdBtn.bd.progress >= 0
+                                property real p: bdBtn.on ? Math.max(0, bdBtn.bd.progress) : 0
+                                onPChanged: requestPaint()
+                                onPaint: {
+                                    var c = getContext("2d"); c.reset();
+                                    c.lineWidth = 1.6; c.lineCap = "round";
+                                    c.strokeStyle = Qt.rgba(0.5, 0.5, 0.5, 0.35);
+                                    c.beginPath(); c.arc(11, 11, 10, 0, Math.PI * 2); c.stroke();
+                                    c.strokeStyle = root.accent;
+                                    c.beginPath(); c.arc(11, 11, 10, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p); c.stroke();
+                                }
+                            }
+                            MouseArea {
+                                id: bdMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: ui.openPop("bdrop", bdBtn.mapToItem(ui, 0, 0).x)
                             }
                         }
                         // Bluetooth has its own optional widget; it remains visible when the radio is off.
@@ -7937,6 +8114,579 @@ Scope {
                     }
                 }
 
+                // ═════════ BananaDrop popover content (local addition) ═════════
+                Component {
+                    id: bdContent
+                    Column {
+                        id: bCol
+                        property var pp: pal
+                        readonly property var bd: root.bananadrop
+                        readonly property bool live: root.bdOn && bd !== null && bd.ok
+                        width: parent ? parent.width : 316
+                        spacing: 6
+
+                        // header: rings + title + gear (Settings)
+                        Item {
+                            width: parent.width; height: 32
+                            Row {
+                                x: 6; anchors.verticalCenter: parent.verticalCenter
+                                spacing: 7
+                                Glyph { anchors.verticalCenter: parent.verticalCenter; width: 17; height: 17; kind: "bananadrop"; color: "#F5C518" }
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "BananaDrop"
+                                    color: bCol.pp.fg
+                                    font.family: root.fontForWeight(Font.DemiBold, bCol.pp.fam); font.pixelSize: 15; font.weight: Font.DemiBold
+                                }
+                            }
+                            Rectangle {
+                                anchors.right: parent.right; anchors.rightMargin: 2; anchors.verticalCenter: parent.verticalCenter
+                                width: 26; height: 26; radius: 13
+                                color: bGear.containsMouse ? bCol.pp.hover : "transparent"
+                                Glyph { anchors.centerIn: parent; width: 14; height: 14; kind: "gear"; color: bCol.pp.fg2 }
+                                MouseArea { id: bGear; anchors.fill: parent; hoverEnabled: true; onClicked: { ui.pop = ""; root.openSettings("bananadrop"); } }
+                            }
+                        }
+                        Rectangle { width: parent.width; height: 1; color: bCol.pp.sep }
+
+                        // not running / port busy
+                        Text {
+                            visible: !bCol.live
+                            width: parent.width
+                            topPadding: 8; bottomPadding: 8
+                            horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
+                            text: !bCol.bd ? "" : (bCol.bd.error !== "" ? I18n.tr(bCol.bd.error) : I18n.tr("Starting BananaDrop…"))
+                            color: bCol.pp.fg2
+                            font.family: root.fontForWeight(Font.Normal, bCol.pp.fam); font.pixelSize: 13
+                        }
+
+                        // ── incoming request ──
+                        Rectangle {
+                            id: bReq
+                            readonly property var rq: bCol.live ? bCol.bd.request : null
+                            visible: rq !== null
+                            width: parent.width; height: visible ? rqCol.height + 20 : 0
+                            radius: 14
+                            color: Qt.rgba(0.5, 0.5, 0.5, 0.16)
+                            border.width: 1; border.color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.55)
+                            Column {
+                                id: rqCol
+                                x: 10; y: 10; width: parent.width - 20
+                                spacing: 6
+                                Row {
+                                    spacing: 9
+                                    Rectangle {
+                                        width: 34; height: 34; radius: 17; color: root.accent
+                                        Glyph { anchors.centerIn: parent; width: 17; height: 17; color: "white"
+                                                kind: bReq.rq ? bCol.bd.deviceGlyph(bReq.rq.from.type) : "iphone" }
+                                    }
+                                    Column {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: rqCol.width - 43
+                                        Text {
+                                            width: parent.width; elide: Text.ElideRight
+                                            text: bReq.rq ? bReq.rq.from.alias : ""
+                                            color: bCol.pp.fg
+                                            font.family: root.fontForWeight(Font.DemiBold, bCol.pp.fam); font.pixelSize: 13; font.weight: Font.DemiBold
+                                        }
+                                        Text {
+                                            width: parent.width; elide: Text.ElideRight
+                                            text: !bReq.rq ? "" : I18n.tr("wants to share ") + (bReq.rq.files.length === 1 ? I18n.tr("a file") : bReq.rq.files.length + I18n.tr(" files"))
+                                                  + " · " + bCol.bd.sizeText(bReq.rq.total)
+                                            color: bCol.pp.fg2
+                                            font.family: root.fontForWeight(Font.Normal, bCol.pp.fam); font.pixelSize: 12
+                                        }
+                                    }
+                                }
+                                Repeater {
+                                    model: bReq.rq ? bReq.rq.files.slice(0, 3) : []
+                                    delegate: Text {
+                                        required property var modelData
+                                        width: rqCol.width; elide: Text.ElideMiddle
+                                        text: "• " + modelData.name
+                                        color: bCol.pp.fg2
+                                        font.family: root.fontForWeight(Font.Normal, bCol.pp.fam); font.pixelSize: 12
+                                    }
+                                }
+                                Text {
+                                    visible: bReq.rq !== null && bReq.rq.files.length > 3
+                                    text: bReq.rq ? I18n.tr("and ") + (bReq.rq.files.length - 3) + I18n.tr(" more") : ""
+                                    color: bCol.pp.fg2
+                                    font.family: root.fontForWeight(Font.Normal, bCol.pp.fam); font.pixelSize: 12
+                                }
+                                Row {
+                                    anchors.right: parent.right
+                                    spacing: 8
+                                    BDPill { accent: root.accent; fg: bCol.pp.fg; hover: bCol.pp.hover; fam: root.fontForWeight(Font.DemiBold, bCol.pp.fam); label: I18n.tr("Decline"); onClicked: bCol.bd.decline(bReq.rq.id) }
+                                    BDPill { accent: root.accent; fg: bCol.pp.fg; hover: bCol.pp.hover; fam: root.fontForWeight(Font.DemiBold, bCol.pp.fam); label: I18n.tr("Accept"); primary: true; onClicked: bCol.bd.accept(bReq.rq.id) }
+                                }
+                            }
+                        }
+
+                        // ── who can send to this PC ──
+                        Item {
+                            visible: bCol.live
+                            width: parent.width; height: 34
+                            Text {
+                                x: 6; anchors.verticalCenter: parent.verticalCenter
+                                text: I18n.tr("Receive from")
+                                color: bCol.pp.fg2
+                                font.family: root.fontForWeight(Font.Normal, bCol.pp.fam); font.pixelSize: 12
+                            }
+                            Row {
+                                anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                                spacing: 4
+                                Repeater {
+                                    model: [{ id: "off", t: I18n.tr("No One") }, { id: "contacts", t: I18n.tr("Contacts") }, { id: "everyone", t: I18n.tr("Everyone") }]
+                                    delegate: BDPill {
+                                        accent: root.accent; fg: bCol.pp.fg; hover: bCol.pp.hover; fam: root.fontForWeight(Font.DemiBold, bCol.pp.fam)
+                                        required property var modelData
+                                        label: modelData.t
+                                        selected: root.bdMode === modelData.id
+                                        height: 24
+                                        onClicked: root.bdMode = modelData.id
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle { visible: bCol.live; width: parent.width; height: 1; color: bCol.pp.sep }
+
+                        // ── nearby devices ──
+                        Item {
+                            visible: bCol.live
+                            width: parent.width; height: 26
+                            Text {
+                                x: 6; anchors.verticalCenter: parent.verticalCenter
+                                text: I18n.tr("Nearby")
+                                color: bCol.pp.fg2
+                                font.family: root.fontForWeight(Font.DemiBold, bCol.pp.fam); font.pixelSize: 12; font.weight: Font.DemiBold
+                            }
+                            Rectangle {
+                                anchors.right: parent.right; anchors.rightMargin: 2; anchors.verticalCenter: parent.verticalCenter
+                                width: 24; height: 24; radius: 12
+                                color: bScanMa.containsMouse ? bCol.pp.hover : "transparent"
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "↻"; color: bCol.pp.fg2
+                                    font.pixelSize: 15
+                                    RotationAnimation on rotation { running: bCol.bd && bCol.bd.scanning; loops: Animation.Infinite; from: 0; to: 360; duration: 900 }
+                                }
+                                MouseArea { id: bScanMa; anchors.fill: parent; hoverEnabled: true; onClicked: bCol.bd.scan() }
+                            }
+                        }
+                        Text {
+                            visible: bCol.live && bCol.bd.devices.length === 0
+                            width: parent.width
+                            leftPadding: 6; rightPadding: 6; bottomPadding: 4
+                            wrapMode: Text.WordWrap
+                            text: bCol.bd && bCol.bd.scanning ? I18n.tr("Looking for devices…")
+                                 : I18n.tr("No devices found. Open LocalSend on your iPhone or other device, on the same Wi-Fi.")
+                            color: bCol.pp.fg2
+                            font.family: root.fontForWeight(Font.Normal, bCol.pp.fam); font.pixelSize: 12
+                        }
+                        Repeater {
+                            model: bCol.live ? bCol.bd.devices : []
+                            delegate: Rectangle {
+                                id: bDev
+                                required property var modelData
+                                width: bCol.width; height: 46; radius: 12
+                                color: bDrop.containsDrag ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.30)
+                                     : (bDevMa.containsMouse ? bCol.pp.hover : "transparent")
+                                border.width: bDrop.containsDrag ? 1 : 0; border.color: root.accent
+                                Rectangle {
+                                    x: 6; anchors.verticalCenter: parent.verticalCenter
+                                    width: 32; height: 32; radius: 16
+                                    color: Qt.rgba(0.5, 0.5, 0.5, 0.25)
+                                    Glyph { anchors.centerIn: parent; width: 16; height: 16; kind: bCol.bd.deviceGlyph(bDev.modelData.type); color: bCol.pp.fg }
+                                }
+                                Column {
+                                    x: 46; anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - 52
+                                    Text {
+                                        width: parent.width; elide: Text.ElideRight
+                                        text: bDev.modelData.alias
+                                        color: bCol.pp.fg
+                                        font.family: root.fontForWeight(Font.DemiBold, bCol.pp.fam); font.pixelSize: 13; font.weight: Font.DemiBold
+                                    }
+                                    Text {
+                                        width: parent.width; elide: Text.ElideRight
+                                        text: bDrop.containsDrag ? I18n.tr("Drop to send")
+                                             : (bDevMa.containsMouse ? I18n.tr("Click to choose files, or drop them here")
+                                             : [bDev.modelData.model, bDev.modelData.contact ? I18n.tr("Contact") : ""].filter(function (x) { return x !== ""; }).join(" · "))
+                                        color: bCol.pp.fg2
+                                        font.family: root.fontForWeight(Font.Normal, bCol.pp.fam); font.pixelSize: 11
+                                    }
+                                }
+                                MouseArea { id: bDevMa; anchors.fill: parent; hoverEnabled: true; onClicked: { ui.pop = ""; bCol.bd.pickAndSend(bDev.modelData.fp); } }
+                                DropArea {
+                                    id: bDrop
+                                    anchors.fill: parent
+                                    keys: ["text/uri-list"]
+                                    onDropped: drop => { if (drop.hasUrls) { bCol.bd.sendUrls(bDev.modelData.fp, drop.urls); drop.acceptProposedAction(); } }
+                                }
+                            }
+                        }
+
+                        // ── transfers ──
+                        Rectangle { visible: bCol.live && bCol.bd.transfers.length > 0; width: parent.width; height: 1; color: bCol.pp.sep }
+                        Repeater {
+                            model: bCol.live ? bCol.bd.transfers.slice(0, 4) : []
+                            delegate: Item {
+                                id: bTr
+                                required property var modelData
+                                readonly property bool act: bCol.bd.isActive(modelData)
+                                width: bCol.width; height: 44
+                                Text {
+                                    x: 6; y: 4
+                                    width: parent.width - 40; elide: Text.ElideMiddle
+                                    text: (bTr.modelData.dir === "in" ? "↓ " : "↑ ") + bTr.modelData.label
+                                          + (bTr.modelData.dir === "in" ? I18n.tr(" from ") : I18n.tr(" to ")) + bTr.modelData.peer
+                                    color: bCol.pp.fg
+                                    font.family: root.fontForWeight(Font.Normal, bCol.pp.fam); font.pixelSize: 12
+                                }
+                                Rectangle {
+                                    visible: bTr.act && bTr.modelData.total > 0
+                                    x: 6; y: 22; width: parent.width - 40; height: 4; radius: 2
+                                    color: Qt.rgba(0.5, 0.5, 0.5, 0.3)
+                                    Rectangle {
+                                        width: parent.width * Math.min(1, bTr.modelData.done / Math.max(1, bTr.modelData.total))
+                                        height: parent.height; radius: 2; color: root.accent
+                                        Behavior on width { NumberAnimation { duration: 180 } }
+                                    }
+                                }
+                                Text {
+                                    x: 6; y: bTr.act && bTr.modelData.total > 0 ? 28 : 22
+                                    width: parent.width - 40; elide: Text.ElideRight
+                                    text: bCol.bd.stateText(bTr.modelData)
+                                    color: ["failed", "declined"].indexOf(bTr.modelData.state) >= 0 ? "#ff453a" : bCol.pp.fg2
+                                    font.family: root.fontForWeight(Font.Normal, bCol.pp.fam); font.pixelSize: 11
+                                }
+                                // received: click opens the file (or the folder for several)
+                                MouseArea {
+                                    anchors.fill: parent; anchors.rightMargin: 34
+                                    enabled: bTr.modelData.dir === "in" && bTr.modelData.state === "done"
+                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: { ui.pop = ""; if (bTr.modelData.paths.length === 1) bCol.bd.openFile(bTr.modelData.paths[0]); else bCol.bd.openFolder(); }
+                                }
+                                Rectangle {
+                                    anchors.right: parent.right; anchors.rightMargin: 4; anchors.verticalCenter: parent.verticalCenter
+                                    width: 24; height: 24; radius: 12
+                                    color: bTrX.containsMouse ? bCol.pp.hover : "transparent"
+                                    Text { anchors.centerIn: parent; text: "✕"; color: bCol.pp.fg2; font.pixelSize: 11 }
+                                    MouseArea { id: bTrX; anchors.fill: parent; hoverEnabled: true
+                                                onClicked: bTr.act ? bCol.bd.cancel(bTr.modelData.id) : bCol.bd.forget(bTr.modelData.id) }
+                                }
+                            }
+                        }
+
+                        // ── footer ──
+                        Rectangle { width: parent.width; height: 1; color: bCol.pp.sep }
+                        Item {
+                            width: parent.width; height: 26
+                            Text {
+                                x: 6; anchors.verticalCenter: parent.verticalCenter
+                                text: I18n.tr("Open ") + (bCol.bd ? bCol.bd.folderLabel() : "Downloads")
+                                color: bFolderMa.containsMouse ? root.accent : bCol.pp.fg2
+                                font.family: root.fontForWeight(Font.Normal, bCol.pp.fam); font.pixelSize: 12
+                                MouseArea { id: bFolderMa; anchors.fill: parent; hoverEnabled: true; onClicked: { ui.pop = ""; bCol.bd.openFolder(); } }
+                            }
+                            Text {
+                                anchors.right: parent.right; anchors.rightMargin: 6; anchors.verticalCenter: parent.verticalCenter
+                                text: I18n.tr("Get LocalSend")
+                                color: bLsMa.containsMouse ? root.accent : bCol.pp.fg2
+                                font.family: root.fontForWeight(Font.Normal, bCol.pp.fam); font.pixelSize: 12
+                                MouseArea { id: bLsMa; anchors.fill: parent; hoverEnabled: true; onClicked: { ui.pop = ""; bCol.bd.openLocalSendSite(); } }
+                            }
+                        }
+                    }
+                }
+
+                // ═════════ iPhone & AirPods (Tether; shared by the top-bar popover and the Control Center page, local addition) ═════════
+                Component {
+                    id: tetherContent
+                    Column {
+                        id: tCol
+                        property var pp: pal                // palette: the panel palette in the popover, ccPal in the Control Center
+                        property bool showBack: false       // Control Center page: show the back arrow
+                        signal back()
+                        readonly property var tt: root.tether
+                        readonly property bool live: root.tetherOn && tt !== null && tt.daemon
+                        readonly property int fw: pp === ccPal ? Font.DemiBold : Font.Normal
+                        width: parent ? parent.width : 296
+                        spacing: 6
+
+                        // header: title + gear (Settings)
+                        Item {
+                            width: parent.width; height: 32
+                            Item {
+                                visible: tCol.showBack
+                                x: 0; width: 30; height: parent.height
+                                Glyph { anchors.centerIn: parent; width: 12; height: 12; kind: "chevL"; color: tCol.pp.fg }
+                                MouseArea { anchors.fill: parent; onClicked: tCol.back() }
+                            }
+                            Text {
+                                x: tCol.showBack ? 30 : 6; anchors.verticalCenter: parent.verticalCenter
+                                text: I18n.tr("iPhone & AirPods")
+                                color: tCol.pp.fg
+                                font.family: root.fontForWeight(Font.DemiBold, tCol.pp.fam); font.pixelSize: 15; font.weight: Font.DemiBold
+                            }
+                            Rectangle {
+                                anchors.right: parent.right; anchors.rightMargin: 2; anchors.verticalCenter: parent.verticalCenter
+                                width: 26; height: 26; radius: 13
+                                color: tGear.containsMouse ? tCol.pp.hover : "transparent"
+                                Glyph { anchors.centerIn: parent; width: 14; height: 14; kind: "gear"; color: tCol.pp.fg2 }
+                                MouseArea { id: tGear; anchors.fill: parent; hoverEnabled: true; onClicked: { ui.pop = ""; root.openSettings("tether"); } }
+                            }
+                        }
+                        Rectangle { width: parent.width; height: 1; color: tCol.pp.sep }
+
+                        // not set up / daemon not running
+                        Column {
+                            visible: !tCol.live
+                            width: parent.width
+                            spacing: 8
+                            topPadding: 8; bottomPadding: 6
+                            Text {
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
+                                text: !root.tetherOn ? I18n.tr("iPhone & AirPods is turned off")
+                                     : (tCol.tt && tCol.tt.st.installed === false ? I18n.tr("Tether is not installed")
+                                     : (tCol.tt && tCol.tt.st.daemon === false ? I18n.tr("Tether is not running") : I18n.tr("Connecting to Tether…")))
+                                color: tCol.pp.fg2
+                                font.family: root.fontForWeight(tCol.fw, tCol.pp.fam); font.weight: tCol.fw; font.pixelSize: 13
+                            }
+                            Rectangle {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                width: tSetupTxt.implicitWidth + 28; height: 28; radius: 14
+                                color: tSetupMa.containsMouse ? Qt.lighter(root.accent, 1.12) : root.accent
+                                Text {
+                                    id: tSetupTxt
+                                    anchors.centerIn: parent
+                                    text: I18n.tr("Set Up…"); color: "white"
+                                    font.family: root.fontForWeight(Font.DemiBold, tCol.pp.fam); font.pixelSize: 12; font.weight: Font.DemiBold
+                                }
+                                MouseArea { id: tSetupMa; anchors.fill: parent; hoverEnabled: true; onClicked: { ui.pop = ""; root.openSettings("tether"); } }
+                            }
+                        }
+
+                        // ── devices ──
+                        Repeater {
+                            model: tCol.live ? ["phone", "pods"] : []
+                            delegate: Item {
+                                id: tDev
+                                required property string modelData
+                                readonly property bool isPhone: modelData === "phone"
+                                readonly property var tt: tCol.tt
+                                readonly property bool paired: isPhone ? tt.phonePaired : tt.podsPaired
+                                readonly property bool conn: isPhone ? tt.phoneConnected : tt.podsConnected
+                                readonly property int pct: isPhone ? tt.phoneBattery : tt.podsLow
+                                // AirPods: each bud and the case, once Tether reads them
+                                readonly property bool buds: !isPhone && conn && tt.podsEnabled && tt.podsHasBattery
+                                visible: paired
+                                width: tCol.width
+                                height: !paired ? 0 : (buds ? 78 : 44)
+                                Rectangle {
+                                    x: 6; y: 6; width: 32; height: 32; radius: 16
+                                    color: tDev.conn ? root.accent : tCol.pp.btnOff
+                                    Glyph { anchors.centerIn: parent; width: 17; height: 17; kind: tDev.isPhone ? "iphone" : "airpods"; color: tDev.conn ? "white" : tCol.pp.fg }
+                                }
+                                Column {
+                                    x: 48; y: 7
+                                    width: parent.width - 48 - tRight.width - 10
+                                    spacing: 1
+                                    Text {
+                                        width: parent.width; elide: Text.ElideRight
+                                        text: tDev.isPhone ? tDev.tt.phoneName : tDev.tt.podsName
+                                        color: tCol.pp.fg
+                                        font.family: root.fontForWeight(Font.DemiBold, tCol.pp.fam); font.pixelSize: 13; font.weight: Font.DemiBold
+                                    }
+                                    Text {
+                                        width: parent.width; elide: Text.ElideRight
+                                        text: !tDev.conn ? I18n.tr("Not Connected")
+                                             : (tDev.isPhone ? I18n.tr("Connected")
+                                             : (!tDev.tt.podsEnabled ? I18n.tr("Connected")
+                                             : (tDev.tt.podsMode !== "" ? tDev.tt.modeLabel(tDev.tt.podsMode) : I18n.tr("Connected"))))
+                                        color: tCol.pp.fg2
+                                        font.family: root.fontForWeight(tCol.fw, tCol.pp.fam); font.weight: tCol.fw; font.pixelSize: 11
+                                    }
+                                }
+                                // right side: battery, or Connect / Turn On
+                                Item {
+                                    id: tRight
+                                    anchors.right: parent.right; anchors.rightMargin: 6
+                                    y: 6; height: 32
+                                    width: tDev.conn && tDev.pct >= 0 && !tDev.buds ? tBat.width
+                                         : (tAct.visible ? tAct.width : 0)
+                                    TBattery {
+                                        id: tBat
+                                        visible: tDev.conn && tDev.pct >= 0 && !tDev.buds
+                                        anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                                        pct: tDev.pct; fg: tCol.pp.fg; track: tCol.pp.track; fam: root.fontForWeight(Font.DemiBold, tCol.pp.fam)
+                                    }
+                                    Text {
+                                        id: tAct
+                                        // AirPods: not connected → Connect; connected but Tether doesn't manage them → Turn On (battery + modes)
+                                        visible: !tDev.isPhone && (!tDev.conn || !tDev.tt.podsEnabled)
+                                        anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                                        text: !tDev.conn ? I18n.tr("Connect") : I18n.tr("Show Battery")
+                                        color: root.accent
+                                        font.family: root.fontForWeight(Font.DemiBold, tCol.pp.fam); font.pixelSize: 12; font.weight: Font.DemiBold
+                                        MouseArea {
+                                            anchors.fill: parent; anchors.margins: -6
+                                            onClicked: { if (!tDev.conn) tDev.tt.connectAirpods(); else tDev.tt.enableAirpods(true); }
+                                        }
+                                    }
+                                }
+                                // AirPods: left · right · case
+                                Row {
+                                    visible: tDev.buds
+                                    x: 48; y: 46
+                                    spacing: 14
+                                    Repeater {
+                                        model: tDev.buds ? [{ l: "L", v: tDev.tt.podsLeft, k: "airpods" }, { l: "R", v: tDev.tt.podsRight, k: "airpods" }, { l: "", v: tDev.tt.podsCase, k: "airpodscase" }] : []
+                                        delegate: Row {
+                                            required property var modelData
+                                            visible: modelData.v >= 0
+                                            spacing: 4
+                                            Glyph { anchors.verticalCenter: parent.verticalCenter; width: 13; height: 13; kind: modelData.k; color: tCol.pp.fg2 }
+                                            Text {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: (modelData.l !== "" ? modelData.l + " " : "") + modelData.v + "%"
+                                                color: modelData.v <= 20 ? "#ff453a" : tCol.pp.fg
+                                                font.family: root.fontForWeight(Font.DemiBold, tCol.pp.fam); font.pixelSize: 12; font.weight: Font.DemiBold
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Text {
+                            visible: tCol.live && !tCol.tt.phonePaired && !tCol.tt.podsPaired
+                            width: parent.width; height: 48
+                            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+                            text: I18n.tr("No iPhone or AirPods paired yet")
+                            color: tCol.pp.fg2
+                            font.family: root.fontForWeight(tCol.fw, tCol.pp.fam); font.weight: tCol.fw; font.pixelSize: 13
+                        }
+
+                        // ── AirPods listening mode ──
+                        Column {
+                            visible: tCol.live && tCol.tt.podsConnected && tCol.tt.podsEnabled && tCol.tt.podsMode !== ""
+                            width: parent.width
+                            spacing: 6
+                            Rectangle { width: parent.width; height: 1; color: tCol.pp.sep }
+                            Text {
+                                x: 6; text: I18n.tr("Noise Control")
+                                color: tCol.pp.fg2
+                                font.family: root.fontForWeight(Font.DemiBold, tCol.pp.fam); font.pixelSize: 11; font.weight: Font.DemiBold
+                            }
+                            Row {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                spacing: 6
+                                Repeater {
+                                    model: ["off", "anc", "transparency", "adaptive"]
+                                    delegate: Item {
+                                        id: tMode
+                                        required property string modelData
+                                        readonly property bool cur: tCol.tt && tCol.tt.podsMode === modelData
+                                        width: (tCol.width - 18) / 4; height: 58
+                                        Rectangle {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            width: 34; height: 34; radius: 17
+                                            color: tMode.cur ? root.accent : (tModeMa.containsMouse ? tCol.pp.btnHover : tCol.pp.btnOff)
+                                            Canvas {
+                                                // simple marks: off = empty ring, noise cancellation = filled disc, transparency = dotted ring, adaptive = half disc
+                                                anchors.centerIn: parent; width: 18; height: 18
+                                                property color c: tMode.cur ? "white" : tCol.pp.fg
+                                                onCChanged: requestPaint()
+                                                onPaint: {
+                                                    var x = getContext("2d"); x.reset(); x.strokeStyle = c; x.fillStyle = c; x.lineWidth = 1.6;
+                                                    var m = tMode.modelData, P = Math.PI;
+                                                    x.beginPath(); x.arc(9, 9, 6.5, 0, P * 2);
+                                                    if (m === "transparency") x.setLineDash([1.6, 2.2]);
+                                                    x.stroke(); x.setLineDash([]);
+                                                    if (m === "anc") { x.beginPath(); x.arc(9, 9, 4, 0, P * 2); x.fill(); }
+                                                    else if (m === "adaptive") { x.beginPath(); x.arc(9, 9, 4, -P / 2, P / 2); x.closePath(); x.fill(); }
+                                                    else if (m === "off") { x.beginPath(); x.moveTo(5, 13); x.lineTo(13, 5); x.stroke(); }
+                                                }
+                                            }
+                                            MouseArea { id: tModeMa; anchors.fill: parent; hoverEnabled: true; onClicked: tCol.tt.setMode(tMode.modelData) }
+                                        }
+                                        Text {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            y: 38; width: parent.width
+                                            horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
+                                            text: ({ off: I18n.tr("Off"), anc: I18n.tr("Noise Canc."), transparency: I18n.tr("Transparency"), adaptive: I18n.tr("Adaptive") })[tMode.modelData]
+                                            color: tCol.pp.fg2
+                                            font.family: root.fontForWeight(tCol.fw, tCol.pp.fam); font.weight: tCol.fw; font.pixelSize: 10
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // ── where the iPhone's audio plays ──
+                        Column {
+                            visible: tCol.live && tCol.tt.phoneConnected && tCol.tt.audioRoute !== "unavailable"
+                            width: parent.width
+                            spacing: 6
+                            Rectangle { width: parent.width; height: 1; color: tCol.pp.sep }
+                            Text {
+                                x: 6; text: I18n.tr("iPhone Audio")
+                                color: tCol.pp.fg2
+                                font.family: root.fontForWeight(Font.DemiBold, tCol.pp.fam); font.pixelSize: 11; font.weight: Font.DemiBold
+                            }
+                            Rectangle {
+                                width: parent.width; height: 30; radius: 15
+                                color: tCol.pp.btnOff
+                                Row {
+                                    anchors.fill: parent; anchors.margins: 2
+                                    Repeater {
+                                        model: [{ k: "here", t: I18n.tr("This Computer") }, { k: "phone", t: I18n.tr("iPhone") }, { k: "auto", t: I18n.tr("Automatic") }]
+                                        delegate: Rectangle {
+                                            required property var modelData
+                                            readonly property bool cur: tCol.tt && tCol.tt.audioSetting === modelData.k
+                                            width: (parent.width) / 3; height: parent.height; radius: height / 2
+                                            color: cur ? (tCol.pp.dark ? Qt.rgba(1, 1, 1, 0.28) : "white") : (tAudMa.containsMouse ? tCol.pp.hover : "transparent")
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: parent.modelData.t
+                                                color: tCol.pp.fg
+                                                font.family: root.fontForWeight(Font.DemiBold, tCol.pp.fam); font.pixelSize: 11; font.weight: Font.DemiBold
+                                            }
+                                            MouseArea { id: tAudMa; anchors.fill: parent; hoverEnabled: true; onClicked: tCol.tt.setAudio(parent.modelData.k) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle { width: parent.width; height: 1; color: tCol.pp.sep }
+                        Item {
+                            width: parent.width; height: 30
+                            Rectangle { anchors.fill: parent; radius: 8; color: tSetMa.containsMouse ? tCol.pp.hover : "transparent" }
+                            Text {
+                                x: 8; anchors.verticalCenter: parent.verticalCenter
+                                text: I18n.tr("iPhone & AirPods Settings…")
+                                color: tCol.pp.fg
+                                font.family: root.fontForWeight(tCol.fw, tCol.pp.fam); font.weight: tCol.fw; font.pixelSize: 13
+                            }
+                            MouseArea { id: tSetMa; anchors.fill: parent; hoverEnabled: true; onClicked: { ui.pop = ""; root.openSettings("tether"); } }
+                        }
+                        Item {
+                            width: parent.width; height: 30
+                            Rectangle { anchors.fill: parent; radius: 8; color: tAppMa.containsMouse ? tCol.pp.hover : "transparent" }
+                            Text {
+                                x: 8; anchors.verticalCenter: parent.verticalCenter
+                                text: tCol.tt && tCol.tt.st.installed === false ? I18n.tr("Get Tether…") : I18n.tr("Open Tether…")
+                                color: tCol.pp.fg
+                                font.family: root.fontForWeight(tCol.fw, tCol.pp.fam); font.weight: tCol.fw; font.pixelSize: 13
+                            }
+                            MouseArea { id: tAppMa; anchors.fill: parent; hoverEnabled: true; onClicked: { ui.pop = ""; if (tCol.tt) tCol.tt.openTether(tCol.tt.st.installed !== false); } }
+                        }
+                    }
+                }
+
                 // ═════════ Bluetooth list (shared by the top-bar popover and the Control Center page) ═════════
                 Component {
                     id: btContent
@@ -8239,6 +8989,156 @@ Scope {
                     }
                 }
 
+                // ═════════ iPhone & AirPods popover (Tether, local addition) ═════════
+                Item {
+                    id: tetherPop
+                    z: 10
+                    // anchor X, latched while this popover is open: ui.menuX is shared and is overwritten (e.g. 0 by the Control Center)
+                    // while this one is still folding away, which used to fling its closing animation to the top-left corner
+                    property real mx: 0
+                    readonly property bool latchOn: ui.pop === "tether"
+                    onLatchOnChanged: if (latchOn) mx = ui.menuX
+                    // same morph as the Wi-Fi popover: one glass shape grows out of the bluetooth icon, blurred, and sharpens
+                    // as it opens; closing folds it back into the icon.
+    readonly property real ps: root.barPopupScale
+                    readonly property real fullW: 320
+                    readonly property real fullH: (tetherLoad.item ? tetherLoad.item.height : 120) + 24
+                    // the rectangle it grows from (the bar icon, in screen px) and the one it grows into
+                    readonly property real srcW: Math.max(26, tetherBtn.width)
+                    readonly property real srcH: 22
+                    readonly property real srcX: tetherPop.mx + 1
+                    readonly property real srcY: Math.max(0, (root.barH - srcH) / 2)
+                    readonly property real dstX: Math.max(6, Math.min(ui.width - fullW * ps - 8, tetherPop.mx + srcW / 2 - fullW * ps / 2))
+                    readonly property real dstY: root.barH + 6
+
+                    readonly property bool opening: ui.pop === "tether"
+                    property real openT: opening ? 1 : 0
+                    Behavior on openT {
+                        NumberAnimation {
+                            duration: tetherPop.opening ? 520 : 220
+                            easing.type: tetherPop.opening ? Easing.OutBack : Easing.InOutCubic
+                            easing.overshoot: 0.7
+                        }
+                    }
+                    readonly property real t: Math.max(0, Math.min(1, openT))
+                    readonly property real contentT: Math.max(0, Math.min(1, (openT - 0.28) / 0.55))
+
+                    width: (srcW + (fullW * ps - srcW) * openT) / ps
+                    height: (srcH + (fullH * ps - srcH) * openT) / ps
+                    x: srcX + (dstX - srcX) * openT
+                    y: srcY + (dstY - srcY) * openT
+                    opacity: Math.min(1, t * 4)
+                    visible: openT > 0.002
+                    scale: ps
+                    transformOrigin: Item.TopLeft
+
+                    // morph blur: only exists while the animation runs, so the open panel is drawn directly (crisp text)
+                    readonly property real blurAmt: Math.pow(1 - t, 1.3)
+                    readonly property bool morphing: openT > 0.002 && Math.abs(openT - 1) > 0.002
+                    layer.enabled: morphing
+                    layer.smooth: true
+                    layer.effect: MultiEffect {
+                        blurEnabled: true
+                        blurMax: 48
+                        blur: tetherPop.blurAmt * 0.9
+                        autoPaddingEnabled: true
+                    }
+
+                    PopGlassCtx { id: tetherPopGlass; pop: tetherPop; frame: ui; source: ui.glassSrc; fullW: tetherPop.fullW; fullH: tetherPop.fullH }
+                    GGlass { anchors.fill: parent; gx: tetherPopGlass.ctx; cornerR: Math.min(26, 8 + 18 * tetherPop.t); thickness: 22; shadowAmt: 0; flatInner: 1 }
+                    MenuBorder { z: 2; anchors.fill: parent; cornerR: Math.min(26, 8 + 18 * tetherPop.t); dark: tetherPopGlass.ctx.dark; tint: tetherPopGlass.ctx.borderTint; amount: 1 }   // same border as the top-bar menus
+                    MouseArea { anchors.fill: parent }
+
+                    // the content keeps its full size and is revealed by the growing glass (clipped)
+                    Item {
+                        anchors.fill: parent
+                        anchors.margins: 1
+                        clip: true
+                        Loader {
+                            id: tetherLoad
+                            sourceComponent: tetherContent
+                            x: 11; y: 11 + 10 * (1 - tetherPop.contentT)
+                            width: tetherPop.fullW - 24
+                            opacity: tetherPop.contentT
+                        }
+                    }
+                }
+
+                // ═════════ BananaDrop popover (local addition) ═════════
+                Item {
+                    id: bdPop
+                    z: 10
+                    // anchor X, latched while this popover is open: ui.menuX is shared and is overwritten (e.g. 0 by the Control Center)
+                    // while this one is still folding away, which used to fling its closing animation to the top-left corner
+                    property real mx: 0
+                    readonly property bool latchOn: ui.pop === "bdrop"
+                    onLatchOnChanged: if (latchOn) mx = ui.menuX
+                    // same morph as the Wi-Fi popover: one glass shape grows out of the bluetooth icon, blurred, and sharpens
+                    // as it opens; closing folds it back into the icon.
+    readonly property real ps: root.barPopupScale
+                    readonly property real fullW: 340
+                    readonly property real fullH: (bdLoad.item ? bdLoad.item.height : 120) + 24
+                    // the rectangle it grows from (the bar icon, in screen px) and the one it grows into
+                    readonly property real srcW: Math.max(26, bdBtn.width)
+                    readonly property real srcH: 22
+                    readonly property real srcX: bdPop.mx + 1
+                    readonly property real srcY: Math.max(0, (root.barH - srcH) / 2)
+                    readonly property real dstX: Math.max(6, Math.min(ui.width - fullW * ps - 8, bdPop.mx + srcW / 2 - fullW * ps / 2))
+                    readonly property real dstY: root.barH + 6
+
+                    readonly property bool opening: ui.pop === "bdrop"
+                    property real openT: opening ? 1 : 0
+                    Behavior on openT {
+                        NumberAnimation {
+                            duration: bdPop.opening ? 520 : 220
+                            easing.type: bdPop.opening ? Easing.OutBack : Easing.InOutCubic
+                            easing.overshoot: 0.7
+                        }
+                    }
+                    readonly property real t: Math.max(0, Math.min(1, openT))
+                    readonly property real contentT: Math.max(0, Math.min(1, (openT - 0.28) / 0.55))
+
+                    width: (srcW + (fullW * ps - srcW) * openT) / ps
+                    height: (srcH + (fullH * ps - srcH) * openT) / ps
+                    x: srcX + (dstX - srcX) * openT
+                    y: srcY + (dstY - srcY) * openT
+                    opacity: Math.min(1, t * 4)
+                    visible: openT > 0.002
+                    scale: ps
+                    transformOrigin: Item.TopLeft
+
+                    // morph blur: only exists while the animation runs, so the open panel is drawn directly (crisp text)
+                    readonly property real blurAmt: Math.pow(1 - t, 1.3)
+                    readonly property bool morphing: openT > 0.002 && Math.abs(openT - 1) > 0.002
+                    layer.enabled: morphing
+                    layer.smooth: true
+                    layer.effect: MultiEffect {
+                        blurEnabled: true
+                        blurMax: 48
+                        blur: bdPop.blurAmt * 0.9
+                        autoPaddingEnabled: true
+                    }
+
+                    PopGlassCtx { id: bdPopGlass; pop: bdPop; frame: ui; source: ui.glassSrc; fullW: bdPop.fullW; fullH: bdPop.fullH }
+                    GGlass { anchors.fill: parent; gx: bdPopGlass.ctx; cornerR: Math.min(26, 8 + 18 * bdPop.t); thickness: 22; shadowAmt: 0; flatInner: 1 }
+                    MenuBorder { z: 2; anchors.fill: parent; cornerR: Math.min(26, 8 + 18 * bdPop.t); dark: bdPopGlass.ctx.dark; tint: bdPopGlass.ctx.borderTint; amount: 1 }   // same border as the top-bar menus
+                    MouseArea { anchors.fill: parent }
+
+                    // the content keeps its full size and is revealed by the growing glass (clipped)
+                    Item {
+                        anchors.fill: parent
+                        anchors.margins: 1
+                        clip: true
+                        Loader {
+                            id: bdLoad
+                            sourceComponent: bdContent
+                            x: 11; y: 11 + 10 * (1 - bdPop.contentT)
+                            width: bdPop.fullW - 24
+                            opacity: bdPop.contentT
+                        }
+                    }
+                }
+
                 // ═════════ calendar ═════════
                 Item {
                     id: cal
@@ -8369,7 +9269,7 @@ Scope {
                     id: cc
                     z: 10
                     width: 300
-                    height: ui.ccPage === "" ? ccCol.height : (ui.ccPage === "wifi" ? ccWifiPage.height : ccBtPage.height)
+                    height: ui.ccPage === "" ? ccCol.height : (ui.ccPage === "wifi" ? ccWifiPage.height : (ui.ccPage === "tether" ? ccTetherPage.height : ccBtPage.height))
                     x: Math.max(8, ui.width - width - 10)
                     y: root.barH + 8
                     // opening (ColorOS 17): the panel springs out from the Control Center button, overshoots a little and
@@ -8429,12 +9329,12 @@ Scope {
                         // place: detaching the source for a moment made the whole Control Center blink every time.
                         property bool flip: false
                         onTriggered: {
-                            if (!flip) { ccSrc.scheduleUpdate(); ccBlur.scheduleUpdate(); ccBlur2.scheduleUpdate(); }
+                            if (!flip) { ccSrc.scheduleUpdate(); ccBlur.scheduleUpdate(); ccBlur2.scheduleUpdate(); ccBoxBlurSrc.scheduleUpdate(); ccBoxBlur2Src.scheduleUpdate(); }
                             else if (!cc.glassFlip) { cc.glassFlip = true; ccRefresh.restart(); }
                             else {
                                 flip = false;
                                 cc.glassFlip = false;
-                                ccSrc.scheduleUpdate(); ccBlur.scheduleUpdate(); ccBlur2.scheduleUpdate();
+                                ccSrc.scheduleUpdate(); ccBlur.scheduleUpdate(); ccBlur2.scheduleUpdate(); ccBoxBlurSrc.scheduleUpdate(); ccBoxBlur2Src.scheduleUpdate();
                             }
                         }
                     }
@@ -8489,6 +9389,54 @@ Scope {
                         live: true
                         visible: false
                     }
+                    // ── the box behind all the controls (Settings → Control Center → Background blur) ──
+                    readonly property real boxBlur: Math.max(0, root.ccBoxBlur)
+                    readonly property real boxFade: Math.max(0, Math.min(1, root.ccBoxBlur / 4))
+                    readonly property bool boxOn: root.ccStyle !== "macos" && boxFade > 0.001
+                    MultiEffect {
+                        id: ccBoxBlurFx
+                        source: cc.boxOn ? ccSrc : null
+                        width: ccSrc.sourceRect.width; height: ccSrc.sourceRect.height
+                        blurEnabled: true
+                        blurMax: 64
+                        blur: Math.min(1.0, cc.boxBlur * 1.4 / 64.0)
+                        autoPaddingEnabled: false
+                        visible: false
+                    }
+                    ShaderEffectSource { id: ccBoxBlurSrc; sourceItem: cc.boxOn ? ccBoxBlurFx : null; live: true; visible: false }
+                    MultiEffect {
+                        id: ccBoxBlur2Fx
+                        source: ccBoxBlurSrc
+                        width: ccSrc.sourceRect.width; height: ccSrc.sourceRect.height
+                        blurEnabled: cc.boxBlur * 1.4 / 64.0 > 1.0
+                        blurMax: 64
+                        blur: Math.max(0.0, Math.min(1.0, cc.boxBlur * 1.4 / 64.0 - 1.0))
+                        autoPaddingEnabled: false
+                        visible: false
+                    }
+                    ShaderEffectSource { id: ccBoxBlur2Src; sourceItem: (cc.boxOn && cc.boxBlur * 1.4 / 64.0 > 1.0) ? ccBoxBlur2Fx : null; live: true; visible: false }
+                    GlassCtx {
+                        id: ccBoxG
+                        src: cc.boxBlur * 1.4 / 64.0 > 1.0 ? ccBoxBlur2Src : ccBoxBlurSrc
+                        srcRect: cc.capLocal
+                        frame: ui
+                        liquid: root.liquidActive
+                        shaderUrl: root.glassShaderUrl
+                        dark: root.ccDark
+                        tint: root.glassOpacity * 0.5
+                        strength: root.glassLiquid * 0.3
+                        rim: root.glassRim * 0.10
+                        rimTint: 1
+                        ringW: 0
+                        borderTint: root.menuBorderColor
+                        borderAmount: cc.boxFade
+                        whiteEdge: false
+                        grain: root.glassGrain
+                        blur: cc.boxBlur
+                        fade: cc.boxFade
+                        debug: root.glassDebug
+                        onFailed: root.glassState = "failed"
+                    }
                     GlassCtx {
                         id: ccg
                         src: (blur * blurMul) * 1.4 / 64.0 > 1.0 ? ccBlur2 : ccBlur
@@ -8528,6 +9476,8 @@ Scope {
                         case "record": return cRecord;
                         case "gaming": return cGaming;
                         case "batterysaver": return cSaver;
+                        case "screens": return cScreens;
+                        case "tether": return cTether;
                         }
                         return null;
                     }
@@ -8636,6 +9586,47 @@ Scope {
                             title: I18n.tr("Battery Saver")
                             subtitle: root.batterySaver ? I18n.tr("On") : I18n.tr("Off")
                             onClicked: root.setBatterySaver(!root.batterySaver)
+                        }
+                    }
+                    Component {
+                        id: cScreens
+                        CCButton {
+                            t: ccPal; gx: ccg
+                            readonly property var sc: root.hub ? root.hub.screens : null
+                            on: sc ? sc.hasSecond : false
+                            kind: "monitor"
+                            onTint: String(root.accent)
+                            title: I18n.tr("Second Screen")
+                            subtitle: sc ? sc.stateText : ""
+                            Component.onCompleted: if (sc) sc.refresh()
+                            onClicked: { ui.pop = ""; if (sc) sc.open(); }
+                        }
+                    }
+                    // iPhone & AirPods (Tether): batteries at a glance; the page inside the Control Center has the listening mode
+                    // and where the iPhone's audio plays (local addition)
+                    Component {
+                        id: cTether
+                        CCButton {
+                            t: ccPal; gx: ccg
+                            readonly property var tt: root.tether
+                            readonly property bool live: root.tetherOn && tt !== null && tt.daemon
+                            on: live && tt.anyConnected
+                            kind: live && tt.podsConnected ? "airpods" : "iphone"
+                            onTint: String(root.accent)
+                            title: live && tt.podsConnected ? tt.podsName : (live && tt.phonePaired ? tt.phoneName : I18n.tr("iPhone & AirPods"))
+                            subtitle: {
+                                if (!root.tetherOn) return I18n.tr("Set Up");
+                                if (!live) return I18n.tr("Not Running");
+                                if (tt.podsConnected) {
+                                    if (tt.podsLow >= 0) return tt.podsLow + "%" + (tt.podsMode !== "" ? " \u00B7 " + tt.modeLabel(tt.podsMode) : "");
+                                    return tt.podsMode !== "" ? tt.modeLabel(tt.podsMode) : I18n.tr("Connected");
+                                }
+                                if (tt.phoneConnected) return tt.phoneBattery >= 0 ? tt.phoneBattery + "%" : I18n.tr("Connected");
+                                return I18n.tr("Not Connected");
+                            }
+                            hasArrow: root.tetherOn
+                            onClicked: { if (!root.tetherOn) { ui.pop = ""; root.openSettings("tether"); } else ui.ccPage = "tether"; }
+                            onArrowClicked: ui.ccPage = "tether"
                         }
                     }
                     Component {
@@ -8876,6 +9867,18 @@ Scope {
                         }
                     }
 
+                    // the box around the whole Control Center (tiles style; the macOS style has its own slab below)
+                    Loader {
+                        active: cc.boxOn
+                        // tight: 6 px around the tiles, corners concentric with the round tiles inside
+                        x: -6; y: -6
+                        width: cc.width + 12; height: cc.height + 12
+                        sourceComponent: Item {
+                            GGlass { anchors.fill: parent; gx: ccBoxG; cornerR: 40; thickness: 20; shadowAmt: 0.35 * cc.boxFade }
+                            CornerBorder { z: 2; anchors.fill: parent; cornerR: 40; dark: ccBoxG.dark; tint: root.menuBorderColor; amount: ccBoxG.borderAmount; lineW: 0.8 }
+                        }
+                    }
+
                     // macOS Control Center: one frosted slab behind everything (the tiles sit on it, instead of each
                     // control being its own piece of glass)
                     Loader {
@@ -8929,6 +9932,28 @@ Scope {
                             x: 12; y: 12
                             width: parent.width - 24
                             sourceComponent: btContent
+                            onLoaded: { item.pp = ccPal; item.showBack = true; item.back.connect(function () { ui.ccPage = ""; }); }
+                        }
+                    }
+
+                    // iPhone & AirPods page (Tether, local addition)
+                    Item {
+                        id: ccTetherPage
+                        readonly property bool shown: ui.ccPage === "tether"
+                        width: parent.width
+                        height: tetherPageLoad.height + 24
+                        opacity: shown ? 1 : 0
+                        visible: opacity > 0.01
+                        Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                        GGlass { visible: root.ccStyle !== "macos"; anchors.fill: parent; gx: ccg; cornerR: 26; thickness: 22; shadowAmt: 0.45 }
+                        CornerBorder { visible: root.ccStyle !== "macos"; z: 2; anchors.fill: parent; cornerR: 26; dark: ccg.dark; tint: ccg.borderTint; amount: ccg.borderAmount; lineW: 0.8 }
+                        MouseArea { anchors.fill: parent }
+                        Loader {
+                            id: tetherPageLoad
+                            active: ccTetherPage.shown || ccTetherPage.visible
+                            x: 12; y: 12
+                            width: parent.width - 24
+                            sourceComponent: tetherContent
                             onLoaded: { item.pp = ccPal; item.showBack = true; item.back.connect(function () { ui.ccPage = ""; }); }
                         }
                     }
@@ -9433,7 +10458,7 @@ Scope {
                                 sourceSize.width: 128; sourceSize.height: 128
                                 fillMode: Image.PreserveAspectFit
                                 smooth: true; mipmap: true
-                                asynchronous: true
+                                asynchronous: !String(source).startsWith("image://icon/")
                             }
                             MouseArea {
                                 anchors.fill: parent
@@ -10461,7 +11486,7 @@ Scope {
             // layer of an already-mapped surface is ignored by Hyprland, so it cannot just stay mapped on Top. The glass backdrop
             // below stays warm (hostShown is not tied to this window), so it still opens on ready-made frames. If the layer fade
             // looks off:  layerrule = noanim, macspot
-            visible: root.spotlightEnabled && openish
+            visible: root.spotlightEnabled && (openish || (root.spotWarm && ui.toastScreen))
             readonly property bool openish: ui.pop === "spot" || spot.vis > 0
             onOpenishChanged: { root.popCount += (openish ? 1 : -1); if (!openish) glassGo = false; }     // keeps the window-geometry poller running while Spotlight is open
             // The windows behind Spotlight only start STREAMING once its open animation is over: starting every window capture
@@ -10923,7 +11948,7 @@ Scope {
                                             source: rr.ico
                                             sourceSize: Qt.size(64, 64)
                                             fillMode: Image.PreserveAspectFit
-                                            asynchronous: true
+                                            asynchronous: !String(source).startsWith("image://icon/")
                                             smooth: true
                                         }
                                         Glyph {
@@ -11579,7 +12604,7 @@ Scope {
                                                         source: root.iconSrc(cell.e.icon)
                                                         sourceSize: Qt.size(128, 128)
                                                         fillMode: Image.PreserveAspectFit
-                                                        asynchronous: true
+                                                        asynchronous: !String(source).startsWith("image://icon/")
                                                         smooth: true
                                                     }
                                                     Text {
